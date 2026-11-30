@@ -33,8 +33,8 @@ android {
         }
         minSdk = 33
         targetSdk = 35
-        versionCode = 41
-        versionName = "0.35.0"
+        versionCode = 42
+        versionName = "0.35.1"
     }
     buildTypes {
         release {
@@ -49,6 +49,7 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
     implementation("com.google.android.gms:play-services-base:18.11.1")
 }

@@ -41,8 +41,16 @@ jobs:
         with:
           gradle-version: 8.11.1
 
-      - name: Compile HALYN Motion
-        run: gradle --no-daemon --stacktrace :app:assembleDebug
+      - name: Test still-photo refresh and compile HALYN Motion
+        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Upload unit test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: HALYN-unit-test-results
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: error
 
       - name: Verify Android package and wallpaper service
         shell: bash
@@ -52,11 +60,11 @@ jobs:
           test -s "$apk"
           unzip -t "$apk" >/dev/null
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -q "package: name='com.oddf0x.halynmotion'"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -q "versionCode='41'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -q "versionCode='42'"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump xmltree "$apk" AndroidManifest.xml | grep -q "android.service.wallpaper.WallpaperService"
           mkdir -p dist
-          cp "$apk" dist/HALYN-Motion-v0.35.0-preview.apk
-          (cd dist && sha256sum HALYN-Motion-v0.35.0-preview.apk > SHA256SUMS.txt)
+          cp "$apk" dist/HALYN-Motion-v0.35.1-preview.apk
+          (cd dist && sha256sum HALYN-Motion-v0.35.1-preview.apk > SHA256SUMS.txt)
 
       - name: Verify sourced-only gallery, licensing and photo compositor
         shell: bash
@@ -93,7 +101,7 @@ jobs:
           assert "createCutout(points:" in depth
           assert "drawSubjectLayer" in photo
           assert "6 -> monumental(" in clock
-          assert 'versionCode = 41' in Path("app/build.gradle.kts").read_text()
+          assert 'versionCode = 42' in Path("app/build.gradle.kts").read_text()
           print("HALYN 0.33: stable imported-photo framing, sourced gallery and auto masking")
           PY
 
@@ -202,7 +210,7 @@ jobs:
           assert "SoftEdgeBitmap.create(photo)" in photo
           assert "PhotoFraming.FILL" in photo
           assert "repeat(3)" in blur
-          assert 'versionCode = 41' in Path("app/build.gradle.kts").read_text()
+          assert 'versionCode = 42' in Path("app/build.gradle.kts").read_text()
           print("Widget studio, live renderer, source-depth order and cached blurred margins verified")
           PY
 
@@ -245,7 +253,7 @@ jobs:
           assert 'onPreview' in grid and 'ACTION_POINTER_DOWN' in grid
           assert 'widget_composer_enabled' in store
           assert 'widgetRenderer.draw(canvas, settings, photoViewport)' in wallpaper
-          assert 'versionCode = 41' in Path("app/build.gradle.kts").read_text()
+          assert 'versionCode = 42' in Path("app/build.gradle.kts").read_text()
           print("On-Home-screen editor: permission, service lifecycle, 6 widgets, live edits and Exit checks verified")
           PY
 
@@ -260,8 +268,8 @@ jobs:
           test -s "$apk"
           unzip -t "$apk" >/dev/null
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -q "package: name='com.oddf0x.halynmotion.repairpreview'"
-          cp "$apk" dist/HALYN-v0.35-home-widget-test.apk
-          (cd dist && sha256sum HALYN-v0.35-home-widget-test.apk >> SHA256SUMS.txt)
+          cp "$apk" dist/HALYN-v0.35.1-widget-refresh-test.apk
+          (cd dist && sha256sum HALYN-v0.35.1-widget-refresh-test.apk >> SHA256SUMS.txt)
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -280,49 +288,38 @@ jobs:
         with:
           name: HALYN-Motion-Android
           path: dist
-      - name: Publish HALYN v0.35.0 Home Widget Editor
+      - name: Publish HALYN v0.35.1 Widget Refresh
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: v0.35.0-preview.1
+          TAG: v0.35.1-preview.1
         run: |
           set -euo pipefail
-          test -s dist/HALYN-Motion-v0.35.0-preview.apk
-          test -s dist/HALYN-v0.35-home-widget-test.apk
-          unzip -t dist/HALYN-v0.35-home-widget-test.apk >/dev/null
-          unzip -t dist/HALYN-Motion-v0.35.0-preview.apk >/dev/null
+          test -s dist/HALYN-Motion-v0.35.1-preview.apk
+          test -s dist/HALYN-v0.35.1-widget-refresh-test.apk
+          unzip -t dist/HALYN-v0.35.1-widget-refresh-test.apk >/dev/null
+          unzip -t dist/HALYN-Motion-v0.35.1-preview.apk >/dev/null
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "This exact release already exists. Keeping its original version."
             exit 0
           fi
           cat > notes.md <<'NOTES'
-          # HALYN v0.35 — Edit Widgets on Your Actual Home Screen
+          # HALYN v0.35.1 — Still-photo widget refresh
 
-          HALYN now opens a temporary transparent home-screen editor on top of
-          the live Samsung launcher, using the same optional Draw over apps
-          permission and foreground notification escape hatch as the existing
-          clock-placement overlay. The old clock-placement feature is preserved.
+          Fixes composed clocks freezing when the legacy clock is disabled and
+          gyro motion is off. Clocks refresh once per second; date, weekday and
+          battery widgets refresh once per minute. Text-only compositions do
+          not schedule background ticks. Editing the composition replaces the
+          pending tick, and hidden/destroyed wallpaper surfaces stop callbacks.
 
-          Launch from Widget Studio > Edit widgets on Home screen. HALYN returns
-          to the launcher and places a grid with resize and rotation handles
-          over its actual wallpaper-drawn elements. Add clocks, dates, weekdays,
-          battery indicators, custom text and dividers from the bottom tray.
-          Select, drag, pinch/rotate, adjust exact size and rotation, set colour
-          presets or enter a custom hex shade. Text has a direct editor too.
-          The background wallpaper redraws during drags via batched preference
-          commits; Done or the notification Exit removes the overlay entirely.
-
-          Samsung's own system launcher widgets, Spotify and other Android
-          AppWidgets are outside HALYN's wallpaper compositor and cannot be
-          moved by this tool. This overlays edits for HALYN-rendered widgets,
-          keeping existing imported artwork, clock fonts and depth masks.
-
-          The v0.35 Home Widget Test APK can be installed alongside previous
-          HALYN versions. GitHub verifies compilation, package integrity and
-          overlay wiring; actual One UI gestures and IME need A56 device QA.
+          Existing wallpaper images, depth masks, fonts and editor controls are
+          preserved. Unit tests exercise refresh cadence and clock boundaries;
+          CI also checks both APK packages and existing compositor/editor wiring.
+          Physical Galaxy A56 rendering and battery measurements remain pending.
+          The Widget Refresh Test APK installs alongside the normal HALYN app.
           NOTES
-          gh release create "$TAG" dist/HALYN-Motion-v0.35.0-preview.apk \
-            dist/HALYN-v0.35-home-widget-test.apk dist/SHA256SUMS.txt \
+          gh release create "$TAG" dist/HALYN-Motion-v0.35.1-preview.apk \
+            dist/HALYN-v0.35.1-widget-refresh-test.apk dist/SHA256SUMS.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "HALYN Motion v0.35.0 — Home Widget Editor" \
+            --title "HALYN Motion v0.35.1 — Widget Refresh" \
             --notes-file notes.md --prerelease
