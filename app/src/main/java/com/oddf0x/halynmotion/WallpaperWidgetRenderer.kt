@@ -35,6 +35,12 @@ class WallpaperWidgetRenderer(context: Context) {
 
     fun active(): Boolean = store.active()
 
+    fun refreshIntervalMillis(legacyClockStyle: Int): Long? =
+        StaticWallpaperRefresh.intervalMillis(
+            legacyClockStyle,
+            if (store.active()) store.load().map { it.kind } else null
+        )
+
     fun draw(
         canvas: Canvas, state: MotionState,
         viewport: RectF? = null,

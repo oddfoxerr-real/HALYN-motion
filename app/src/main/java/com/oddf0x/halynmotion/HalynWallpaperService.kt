@@ -67,12 +67,13 @@ class HalynWallpaperService : WallpaperService() {
         }
 
         private fun scheduleStaticClockTick() {
-            if (tickPosted || !visible || !surfaceReady || !isStillPhoto() ||
-                settings.clockStyle == 0) return
-            // Wake at a clock-second boundary, not 30–60 times per second.
-            val untilNextSecond = 1_000L - System.currentTimeMillis() % 1_000L
+            if (tickPosted || !visible || !surfaceReady || !isStillPhoto()) return
+            val interval = widgetRenderer.refreshIntervalMillis(settings.clockStyle) ?: return
             tickPosted = true
-            mainHandler.postDelayed(staticClockTick, untilNextSecond.coerceAtLeast(16L) + 5L)
+            mainHandler.postDelayed(
+                staticClockTick,
+                StaticWallpaperRefresh.delayMillis(System.currentTimeMillis(), interval)
+            )
         }
 
         private val frameCallback = Choreographer.FrameCallback { frameTimeNanos ->
@@ -130,6 +131,12 @@ class HalynWallpaperService : WallpaperService() {
 
         private fun scheduleFrame(immediate: Boolean = false) {
             if (!visible || !surfaceReady) return
+            if (immediate) {
+                // Repaint-only edits can change the cadence (e.g. date -> clock).
+                // Cancel the old tick so the rendered composition rearms it.
+                mainHandler.removeCallbacks(staticClockTick)
+                tickPosted = false
+            }
             if (isStillPhoto() && !immediate && lastFrameNs != 0L) {
                 scheduleStaticClockTick()
                 return
