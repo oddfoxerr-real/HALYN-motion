@@ -200,10 +200,11 @@ class HalynWallpaperService : WallpaperService() {
         }
 
         private fun updatePhysicalDisplaySize() {
-            val metrics = displayContext.resources.displayMetrics
+            val context = displayContext ?: this@HalynWallpaperService
+            val metrics = context.resources.displayMetrics
             val point = Point(metrics.widthPixels, metrics.heightPixels)
             runCatching {
-                val manager = displayContext.getSystemService(WindowManager::class.java)
+                val manager = context.getSystemService(WindowManager::class.java)
                 @Suppress("DEPRECATION")
                 manager?.defaultDisplay?.getRealSize(point)
             }

@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.provider.MediaStore
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
@@ -821,6 +822,13 @@ class MainActivity : Activity() {
             setOnClickListener { if (!importingPhoto) chooseWallpaperPhoto() }
         }
         root.addView(importButton, LinearLayout.LayoutParams(-1, -2))
+        root.addView(text("Browse device files", 12f, secondary, Typeface.BOLD).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = dp(48)
+            isFocusable = true
+            isClickable = true
+            setOnClickListener { if (!importingPhoto) chooseWallpaperPhoto(browseFiles = true) }
+        })
         photoButton = text("Use saved photo", 14f, ink, Typeface.BOLD).apply {
             gravity = Gravity.CENTER
             minimumHeight = dp(48)
@@ -910,11 +918,11 @@ class MainActivity : Activity() {
                 bottomMargin = dp(8)
             })
         }
-        action("Auto detect subject", "Separate the main person or object on-device with ML Kit") {
+        action("Cut out subject automatically", "Find the main person or object and place it in front") {
             startAutomaticMask()
         }
         maskStatus = text(
-            "Auto detection runs locally. The model may download from Google Play services the first time.",
+            "One tap finds the main person or object. If it misses, trace it by hand.",
             12f, secondary
         ).apply {
             setPadding(dp(4), dp(6), dp(4), dp(12))
@@ -922,19 +930,19 @@ class MainActivity : Activity() {
             contentDescription = "Automatic subject masking status"
         }
         panel.addView(maskStatus)
-        addToggle(panel, "Auto cutout after selecting an image",
-            "Try subject detection when you change photos; manual masking stays available",
+        addToggle(panel, "Auto cutout for new photos",
+            "Find the main subject whenever you choose a photo",
             prefs.raw.getBoolean("auto_mask_on_import", false)) {
             prefs.raw.edit().putBoolean("auto_mask_on_import", it).apply()
         }
-        action("Trace subject", "Create a foreground mask by tracing around a subject") {
+        action("Trace by hand", "Draw around the person or object to put it in front") {
             DepthMaskEditor(this) {
                 prefs.setDepthEnabled(true)
                 refreshScene()
                 preview.invalidate()
             }.show()
         }
-        action("Import transparent subject", "Use a prepared PNG or WebP with alpha") {
+        action("Add a cutout from files", "Choose a transparent PNG or WebP") {
             chooseDepthForeground()
         }
         action("Remove subject layer", "Remove the foreground without deleting the photo") {
@@ -1021,12 +1029,8 @@ class MainActivity : Activity() {
                 if (isFinishing || isDestroyed) return@start
                 if (::maskStatus.isInitialized) maskStatus.text = status
                 if (success) {
-                    // The selected photo is still the same source generation.
-                    prefs.setClockStyle(6)
-                    prefs.setClockSeconds(false)
-                    prefs.setClockDate(true)
+                    // A cutout is a photo-layer edit, not an edit to the clock.
                     if (::depthToggle.isInitialized) depthToggle.isChecked = true
-                    refreshClockStyles()
                     refreshScene()
                     preview.invalidate()
                 } else if (!status.contains("already being processed")) {
@@ -1080,13 +1084,22 @@ class MainActivity : Activity() {
         root.addView(panel)
     }
 
-    private fun chooseWallpaperPhoto() {
-        val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "image/*"
+    private fun chooseWallpaperPhoto(browseFiles: Boolean = false) {
+        if (!browseFiles) {
+            try {
+                startActivityForResult(Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                    type = "image/*"
+                }, REQUEST_WALLPAPER_IMAGE)
+                return
+            } catch (_: android.content.ActivityNotFoundException) {
+                // Fall back to the system file picker on devices without Photo Picker.
+            }
         }
         try {
-            startActivityForResult(pick, REQUEST_WALLPAPER_IMAGE)
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+            }, REQUEST_WALLPAPER_IMAGE)
         } catch (_: android.content.ActivityNotFoundException) {
             Toast.makeText(this, "No image picker available", Toast.LENGTH_LONG).show()
         }
@@ -1269,7 +1282,10 @@ class MainActivity : Activity() {
     }
 
     private fun buildClock(root: LinearLayout) {
-        root.addView(section("Clock atelier", "Time, designed into the wallpaper."))
+        root.addView(section("Clock", "Clock face and time settings. Off hides clocks without removing other widgets."))
+        root.addView(text("Use Widgets to move, resize or colour a placed clock.", 12f, secondary).apply {
+            setPadding(0, 0, 0, dp(8))
+        })
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(cardColor, 22, borderColor)
@@ -1378,7 +1394,7 @@ class MainActivity : Activity() {
             prefs.setClockSeconds(it)
             preview.invalidate()
         }
-        addToggle(clockOptionsPanel, "Accent colour", "Match the wallpaper palette", prefs.get().clockAccent) {
+        addToggle(clockOptionsPanel, "Accent colour", "Match the palette before using Widgets", prefs.get().clockAccent) {
             prefs.setClockAccent(it)
             preview.invalidate()
         }
@@ -1599,9 +1615,13 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_WALLPAPER_IMAGE && resultCode == RESULT_OK && data?.data != null) {
+        if (requestCode == REQUEST_WALLPAPER_IMAGE && resultCode == RESULT_OK) {
             if (importingPhoto) return
-            val uri = data.data!!
+            val uri = data?.data ?: data?.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            if (uri == null) {
+                Toast.makeText(this, "No photo was returned. Try Browse device files.", Toast.LENGTH_LONG).show()
+                return
+            }
             importingPhoto = true
             importButton.isEnabled = false
             importButton.text = "Importing photo…"
@@ -2669,9 +2689,10 @@ class MainActivity : Activity() {
                     state.gyroMode == 0
                 if (!photoStill) {
                     postInvalidateDelayed(1000L / state.fps)
-                } else if (state.clockStyle != 0) {
-                    val nextSecond = 1_000L - System.currentTimeMillis() % 1_000L
-                    postInvalidateDelayed(nextSecond.coerceAtLeast(16L) + 5L)
+                } else {
+                    widgetRenderer.refreshIntervalMillis(state.clockStyle)?.let { interval ->
+                        postInvalidateDelayed(StaticWallpaperRefresh.delayMillis(System.currentTimeMillis(), interval))
+                    }
                 }
             }
         }

@@ -5,13 +5,14 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class StaticWallpaperRefreshTest {
-    @Test fun composedClockTicksEvenWhenLegacyClockIsOff() {
-        assertEquals(1_000L, StaticWallpaperRefresh.intervalMillis(0, listOf("clock")))
+    @Test fun composedClockDoesNotTickWhenClockIsOff() {
+        assertNull(StaticWallpaperRefresh.intervalMillis(0, listOf("clock")))
+        assertEquals(60_000L, StaticWallpaperRefresh.intervalMillis(0, listOf("clock", "date")))
     }
 
     @Test fun clockTakesPriorityOverMinuteWidgetsRegardlessOfOrder() {
         for (items in listOf(listOf("date", "clock", "battery"), listOf("clock", "weekday"))) {
-            assertEquals(1_000L, StaticWallpaperRefresh.intervalMillis(0, items))
+            assertEquals(1_000L, StaticWallpaperRefresh.intervalMillis(6, items))
         }
     }
 
@@ -33,7 +34,7 @@ class StaticWallpaperRefreshTest {
 
     @Test fun switchingCompositionRecomputesCadence() {
         assertEquals(60_000L, StaticWallpaperRefresh.intervalMillis(0, listOf("date")))
-        assertEquals(1_000L, StaticWallpaperRefresh.intervalMillis(0, listOf("date", "clock")))
+        assertEquals(1_000L, StaticWallpaperRefresh.intervalMillis(6, listOf("date", "clock")))
         assertNull(StaticWallpaperRefresh.intervalMillis(0, listOf("text")))
     }
 

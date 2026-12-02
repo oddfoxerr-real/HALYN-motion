@@ -124,7 +124,15 @@ class WallpaperWidgetStore(context: Context) {
         if (kind !in WallpaperWidget.KINDS) return null
         val items = load()
         if (items.size >= 12) return null
-        val new = WallpaperWidget.new(kind, items.size)
+        val preferred = WallpaperWidget.new(kind, items.size)
+        val freeRow = listOf(preferred.y, .24f, .42f, .61f, .77f, .16f, .87f)
+            .firstOrNull { y -> items.none { kotlin.math.abs(it.y - y) < .15f } }
+        val new = preferred.copy(y = freeRow ?: preferred.y)
+        // Adding a clock is an explicit request to show it. "Off" otherwise
+        // hides clock widgets without touching the rest of the composition.
+        if (kind == "clock" && prefs.getInt("clock_style", 6) == 0) {
+            prefs.edit().putInt("clock_style", 6).apply()
+        }
         save(items + new)
         return new
     }

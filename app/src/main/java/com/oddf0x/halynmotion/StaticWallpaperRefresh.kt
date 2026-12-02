@@ -6,7 +6,7 @@ internal object StaticWallpaperRefresh {
     // enabled with no widgets, so the legacy clock is not drawn.
     fun intervalMillis(legacyClockStyle: Int, widgetKinds: List<String>?): Long? = when {
         widgetKinds == null -> if (legacyClockStyle == 0) null else 1_000L
-        "clock" in widgetKinds -> 1_000L
+        legacyClockStyle != 0 && "clock" in widgetKinds -> 1_000L
         widgetKinds.any { it == "date" || it == "weekday" || it == "battery" } -> 60_000L
         else -> null
     }

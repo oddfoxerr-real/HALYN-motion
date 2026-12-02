@@ -36,3 +36,8 @@ Set a separate Lock screen wallpaper, then reapply HALYN to Home only.
 
 The preview app is separate from previous APKs to avoid replacing a differently
 signed debug build. Reopen your chosen photo in **HALYN Studio Preview**.
+
+Choose **Choose photo** for Android’s photo picker, or **Browse device files**
+for downloads and other files. An automatic subject cutout now changes only
+the photo layers. **Clock → Off** hides clocks without removing other widgets;
+adding a Clock widget explicitly turns it back on.

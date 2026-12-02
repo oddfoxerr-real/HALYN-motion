@@ -60,10 +60,9 @@ class WallpaperWidgetRenderer(context: Context) {
             canvas.rotate(w.rotation, centerX, centerY)
             canvas.scale(w.scale, w.scale, centerX, centerY)
             if (w.kind == "clock") {
-                clock.draw(
+                if (state.clockStyle != 0) clock.draw(
                     canvas,
                     state.copy(
-                        clockStyle = state.clockStyle.takeIf { it != 0 } ?: 6,
                         clockCustomPlacement = true,
                         clockX = w.x, clockY = w.y
                     ), now, area, overrideTint = w.color

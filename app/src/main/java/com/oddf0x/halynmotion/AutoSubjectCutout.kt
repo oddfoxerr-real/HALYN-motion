@@ -40,9 +40,9 @@ class AutoSubjectCutout(private val context: Context) {
         if (busy) {
             if (store.generation() != activeGeneration) {
                 queued = onProgress to onComplete
-                onProgress("New photo queued. Finishing the previous mask safely…")
+                onProgress("New photo queued. Switching to it shortly…")
             } else {
-                onProgress("Already detecting the subject in this photo…")
+                onProgress("Finding the subject in this photo…")
             }
             return
         }
@@ -60,7 +60,7 @@ class AutoSubjectCutout(private val context: Context) {
             SubjectSegmentation.getClient(options)
         } catch (error: Exception) {
             busy = false
-            onComplete(false, "Google Play services cannot start subject detection.")
+            onComplete(false, "Automatic cutout is unavailable. You can trace the subject by hand.")
             return
         }
 
@@ -86,7 +86,7 @@ class AutoSubjectCutout(private val context: Context) {
                 finish(false, "The photo changed. Select Auto cutout on the new image.")
                 return
             }
-            onProgress("Detecting the main subject on this device…")
+            onProgress("Finding the main subject…")
             Thread {
                 var input: Bitmap? = null
                 try {
@@ -151,14 +151,14 @@ class AutoSubjectCutout(private val context: Context) {
 
         try {
             val installer = ModuleInstall.getClient(app)
-            onProgress("Checking the on-device subject model…")
+            onProgress("Getting automatic cutout ready…")
             installer.areModulesAvailable(segmenter)
                 .addOnSuccessListener { availability ->
                     if (availability.areModulesAvailable()) {
                         process()
                         return@addOnSuccessListener
                     }
-                    onProgress("Installing the on-device subject model…")
+                    onProgress("Getting automatic cutout ready for the first time…")
                     val request = ModuleInstallRequest.newBuilder().addApi(segmenter).build()
                     installer.installModules(request)
                         .addOnSuccessListener {
