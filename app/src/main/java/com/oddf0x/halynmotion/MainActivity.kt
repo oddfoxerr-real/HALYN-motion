@@ -12,6 +12,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Outline
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -131,6 +132,7 @@ class MainActivity : Activity() {
 
         buildHeader(column)
         buildPreview(column)
+        buildGlassDock(column)
         buildWidgetStudio(column)
         buildDepthStudio(column)
         buildClock(column)
@@ -349,6 +351,61 @@ class MainActivity : Activity() {
                 }
             )
         }
+    }
+
+    private fun buildGlassDock(root: LinearLayout) {
+        root.addView(section("Liquid Glass dock", "Bends your wallpaper behind the launcher’s own icons."))
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(cardColor, 22, borderColor)
+            setPadding(dp(16), dp(10), dp(16), dp(14))
+        }
+        val sliders = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val toggle = Switch(this).apply {
+            text = "Show on Home screen"
+            setTextColor(ink)
+            minimumHeight = dp(48)
+            isEnabled = android.os.Build.VERSION.SDK_INT >= 34
+            isChecked = isEnabled && prefs.raw.getBoolean(GlassDock.ENABLED, false)
+            sliders.visibility = if (isChecked) View.VISIBLE else View.GONE
+            setOnCheckedChangeListener { _, on ->
+                prefs.raw.edit().putBoolean(GlassDock.ENABLED, on).apply()
+                sliders.visibility = if (on) View.VISIBLE else View.GONE
+                preview.invalidate()
+            }
+        }
+        panel.addView(toggle)
+        fun slider(name: String, key: String, low: Int, high: Int, defaultValue: Int) {
+            val current = prefs.raw.getInt(key, defaultValue).coerceIn(low, high)
+            val label = text("$name · $current%", 12f, secondary)
+            label.setPadding(0, dp(7), 0, 0)
+            sliders.addView(label)
+            sliders.addView(SeekBar(this).apply {
+                contentDescription = name
+                max = high - low
+                progress = current - low
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
+                        val value = p + low
+                        label.text = "$name · $value%"
+                        if (fromUser) {
+                            prefs.raw.edit().putInt(key, value).apply()
+                            preview.invalidate()
+                        }
+                    }
+                    override fun onStartTrackingTouch(bar: SeekBar?) = Unit
+                    override fun onStopTrackingTouch(bar: SeekBar?) = Unit
+                })
+            })
+        }
+        slider("Width", GlassDock.WIDTH, 60, 94, 86)
+        slider("Bottom gap", GlassDock.GAP, 2, 12, 5)
+        slider("Refraction", GlassDock.LENS, 10, 100, 60)
+        panel.addView(sliders)
+        panel.addView(text(if (toggle.isEnabled)
+            "Apply HALYN to Home screen only. The dock is hidden when Home and Lock share one wallpaper."
+            else "Android 14 or newer is required to keep the dock off the lock screen.", 12f, secondary))
+        root.addView(panel)
     }
 
     /**
@@ -2408,6 +2465,8 @@ class MainActivity : Activity() {
     }
 
     private inner class LivePreview : View(this@MainActivity) {
+        private val glassDock = GlassDockRenderer()
+        private val glassBounds = RectF()
         private val renderer = HalynRenderer(this@MainActivity)
         private val clockRenderer = ClockOverlayRenderer(this@MainActivity)
         private val widgetRenderer = WallpaperWidgetRenderer(this@MainActivity)
@@ -2437,23 +2496,28 @@ class MainActivity : Activity() {
             } else {
                 previewGyro.pose(state)
             }
-            renderer.draw(
-                canvas, state,
-                (SystemClock.uptimeMillis() - startTime) / 1000f,
-                touchX, touchY,
-                starPose = if (state.preset == StarWindowRenderer.SCENE_INDEX) previewTracker.pose() else null,
-                gyro = tilt,
-                touchForce = if (state.touch && pointerDownMs > 0L)
-                    (1f - (SystemClock.uptimeMillis() - pointerDownMs) / 2400f).coerceIn(0f, 1f)
-                else 0f,
-                reactions = previewSignals.sample()
-            )
-            if (widgetRenderer.active()) {
-                widgetRenderer.draw(canvas, state, overrideItems = stagedWidgets)
-            } else {
-                clockRenderer.draw(canvas, state)
+            glassBounds.set(0f, 0f, width.toFloat(), height.toFloat())
+            glassDock.draw(canvas, glassBounds.takeIf { prefs.raw.getBoolean(GlassDock.ENABLED, false) },
+                prefs.raw.getInt(GlassDock.WIDTH, 86), prefs.raw.getInt(GlassDock.GAP, 5),
+                prefs.raw.getInt(GlassDock.LENS, 60)) { sceneCanvas ->
+                renderer.draw(
+                    sceneCanvas, state,
+                    (SystemClock.uptimeMillis() - startTime) / 1000f,
+                    touchX, touchY,
+                    starPose = if (state.preset == StarWindowRenderer.SCENE_INDEX) previewTracker.pose() else null,
+                    gyro = tilt,
+                    touchForce = if (state.touch && pointerDownMs > 0L)
+                        (1f - (SystemClock.uptimeMillis() - pointerDownMs) / 2400f).coerceIn(0f, 1f)
+                    else 0f,
+                    reactions = previewSignals.sample()
+                )
+                if (widgetRenderer.active()) {
+                    widgetRenderer.draw(sceneCanvas, state, overrideItems = stagedWidgets)
+                } else {
+                    clockRenderer.draw(sceneCanvas, state)
+                }
+                renderer.drawForeground(sceneCanvas, state, tilt)
             }
-            renderer.drawForeground(canvas, state, tilt)
             if (running) {
                 // A motionless photo without a clock needs no redraw loop;
                 // with a clock, repaint only when the displayed second changes.

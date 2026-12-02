@@ -1,6 +1,12 @@
 package com.oddf0x.halynmotion
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.os.Build
+import android.os.PowerManager
 import android.graphics.Canvas
 import android.graphics.Point
 import android.content.Context
@@ -24,6 +30,20 @@ class HalynWallpaperService : WallpaperService() {
     inner class MotionEngine : Engine(), SharedPreferences.OnSharedPreferenceChangeListener {
         private val preferences = MotionPreferences(this@HalynWallpaperService)
         private val renderer = HalynRenderer(this@HalynWallpaperService)
+        private val glassDock = GlassDockRenderer()
+        private val keyguard = getSystemService(KeyguardManager::class.java)
+        private val power = getSystemService(PowerManager::class.java)
+        private var awake = false
+        private val screenEvents = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                awake = intent?.action != Intent.ACTION_SCREEN_OFF && power?.isInteractive == true
+                if (!awake && visible && surfaceReady && preferences.raw.getBoolean(GlassDock.ENABLED, false)) {
+                    renderFrame()
+                } else {
+                    scheduleFrame(immediate = true)
+                }
+            }
+        }
         private val clockRenderer = ClockOverlayRenderer(this@HalynWallpaperService)
         private val widgetRenderer = WallpaperWidgetRenderer(this@HalynWallpaperService)
         private val spatialTracker = SpatialTracker(this@HalynWallpaperService)
@@ -160,6 +180,12 @@ class HalynWallpaperService : WallpaperService() {
             super.onCreate(surfaceHolder)
             setTouchEventsEnabled(acceptsTouch(settings))
             preferences.raw.registerOnSharedPreferenceChangeListener(this)
+            awake = power?.isInteractive == true
+            registerReceiver(screenEvents, IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }, Context.RECEIVER_NOT_EXPORTED)
         }
 
         private fun updatePhysicalDisplayWidth() {
@@ -207,14 +233,19 @@ class HalynWallpaperService : WallpaperService() {
             }
         }
 
+        override fun onWallpaperFlagsChanged(which: Int) {
+            super.onWallpaperFlagsChanged(which)
+            scheduleFrame(immediate = true)
+        }
+
         override fun onOffsetsChanged(
             xOffset: Float, yOffset: Float, xOffsetStep: Float, yOffsetStep: Float,
             xPixelOffset: Int, yPixelOffset: Int
         ) {
             super.onOffsetsChanged(xOffset, yOffset, xOffsetStep, yOffsetStep, xPixelOffset, yPixelOffset)
             offsetX = xOffset.coerceIn(0f, 1f)
-            if (settings.preset == PhotoWallpaperStore.SCENE_INDEX)
-                scheduleFrame(immediate = true)
+            if (settings.preset == PhotoWallpaperStore.SCENE_INDEX ||
+                preferences.raw.getBoolean(GlassDock.ENABLED, false)) scheduleFrame(immediate = true)
         }
 
         override fun onTouchEvent(event: MotionEvent) {
@@ -360,6 +391,7 @@ class HalynWallpaperService : WallpaperService() {
             spatialTracker.stop()
             gyroParallax.stop()
             preferences.raw.unregisterOnSharedPreferenceChangeListener(this)
+            unregisterReceiver(screenEvents)
             super.onDestroy()
         }
 
@@ -404,28 +436,39 @@ class HalynWallpaperService : WallpaperService() {
                             canvas.width, canvas.height, physicalDisplayWidth, offsetX
                         )
                     else null
-                renderer.draw(
-                    canvas, settings,
-                    (startedMs - startTimeMs) / 1000f,
-                    touchX, touchY, offsetX,
-                    if (settings.preset == StarWindowRenderer.SCENE_INDEX) spatialTracker.pose() else null,
-                    gyro = tilt,
-                    touchForce = if (settings.touch && touchDownMs > 0L)
-                        (1f - (startedMs - touchDownMs) / 2400f).coerceIn(0f, 1f)
-                    else 0f,
-                    reactions = signalSampler.sample(),
-                    photoViewport = photoViewport
-                )
-                if (widgetRenderer.active()) {
-                    widgetRenderer.draw(canvas, settings, photoViewport)
-                } else {
-                    clockRenderer.draw(canvas, settings, photoViewport = photoViewport)
+                val enabled = preferences.raw.getBoolean(GlassDock.ENABLED, false)
+                val flags = if (Build.VERSION.SDK_INT >= 34) wallpaperFlags else 0
+                val locked = keyguard?.isKeyguardLocked != false
+                val canDraw = enabled && (GlassDock.allowed(Build.VERSION.SDK_INT, flags, locked, awake) ||
+                    (isPreview && awake && !locked))
+                val dockViewport = if (canDraw) photoViewport ?: PhotoFraming.viewport(
+                    canvas.width, canvas.height, physicalDisplayWidth, offsetX
+                ) else null
+                glassDock.draw(canvas, dockViewport, preferences.raw.getInt(GlassDock.WIDTH, 86),
+                    preferences.raw.getInt(GlassDock.GAP, 5), preferences.raw.getInt(GlassDock.LENS, 60)) { sceneCanvas ->
+                    renderer.draw(
+                        sceneCanvas, settings,
+                        (startedMs - startTimeMs) / 1000f,
+                        touchX, touchY, offsetX,
+                        if (settings.preset == StarWindowRenderer.SCENE_INDEX) spatialTracker.pose() else null,
+                        gyro = tilt,
+                        touchForce = if (settings.touch && touchDownMs > 0L)
+                            (1f - (startedMs - touchDownMs) / 2400f).coerceIn(0f, 1f)
+                        else 0f,
+                        reactions = signalSampler.sample(),
+                        photoViewport = photoViewport
+                    )
+                    if (widgetRenderer.active()) {
+                        widgetRenderer.draw(sceneCanvas, settings, photoViewport)
+                    } else {
+                        clockRenderer.draw(sceneCanvas, settings, photoViewport = photoViewport)
+                    }
+                    // Reuse the exact same gyro pose for background/foreground;
+                    // otherwise a moving ridge can visibly shear around the clock.
+                    renderer.drawForeground(
+                        sceneCanvas, settings, tilt, offsetX, photoViewport = photoViewport
+                    )
                 }
-                // Reuse the exact same gyro pose for background/foreground;
-                // otherwise a moving ridge can visibly shear around the clock.
-                renderer.drawForeground(
-                    canvas, settings, tilt, offsetX, photoViewport = photoViewport
-                )
             } catch (_: IllegalArgumentException) {
                 // The system may be replacing the wallpaper surface.
             } catch (_: IllegalStateException) {

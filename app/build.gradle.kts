@@ -6,11 +6,13 @@ android {
     namespace = "com.oddf0x.halynmotion"
     compileSdk = 35
     defaultConfig {
+        val glassDockPreview = project.findProperty("glassDockPreview")?.toString() == "true"
         val previewBuild = project.findProperty("quietPreview")?.toString() == "true"
         val repairPreview = project.findProperty("repairPreview")?.toString() == "true"
         val livingPreview = project.findProperty("livingPreview")?.toString() == "true"
         val fluidPreview = project.findProperty("fluidPreview")?.toString() == "true"
         applicationId = when {
+            glassDockPreview -> "com.oddf0x.halynmotion.glasspreview"
             repairPreview -> "com.oddf0x.halynmotion.repairpreview"
             fluidPreview -> "com.oddf0x.halynmotion.fluidpreview"
             livingPreview -> "com.oddf0x.halynmotion.livingpreview"
@@ -18,6 +20,7 @@ android {
             else -> "com.oddf0x.halynmotion"
         }
         manifestPlaceholders["appTitle"] = when {
+            glassDockPreview -> "HALYN Glass Preview"
             repairPreview -> "HALYN Repair Test"
             fluidPreview -> "HALYN Fluid Preview"
             livingPreview -> "HALYN Living Preview"
@@ -25,6 +28,7 @@ android {
             else -> "@string/app_name"
         }
         manifestPlaceholders["wallpaperTitle"] = when {
+            glassDockPreview -> "HALYN Glass Wallpaper"
             repairPreview -> "HALYN Repair Wallpaper"
             fluidPreview -> "HALYN Fluid Wallpaper"
             livingPreview -> "HALYN Living Wallpaper"
@@ -33,8 +37,8 @@ android {
         }
         minSdk = 33
         targetSdk = 35
-        versionCode = 42
-        versionName = "0.35.1"
+        versionCode = 43
+        versionName = "0.36.0"
     }
     buildTypes {
         release {
