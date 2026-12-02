@@ -5,8 +5,9 @@ plugins {
 android {
     namespace = "com.oddf0x.halynmotion"
     compileSdk = 35
+    val studioRebuild = project.findProperty("studioRebuild")?.toString() == "true"
+    if (studioRebuild) sourceSets.getByName("main").manifest.srcFile("src/rebuilt/AndroidManifest.xml")
     defaultConfig {
-        val studioRebuild = project.findProperty("studioRebuild")?.toString() == "true"
         val glassDockPreview = project.findProperty("glassDockPreview")?.toString() == "true"
         val previewBuild = project.findProperty("quietPreview")?.toString() == "true"
         val repairPreview = project.findProperty("repairPreview")?.toString() == "true"
@@ -21,8 +22,6 @@ android {
             previewBuild -> "com.oddf0x.halynmotion.quietpreview"
             else -> "com.oddf0x.halynmotion"
         }
-        manifestPlaceholders["launcherActivity"] = if (studioRebuild)
-            "com.oddf0x.halynmotion.RebuiltStudioActivity" else "com.oddf0x.halynmotion.MainActivity"
         manifestPlaceholders["appTitle"] = when {
             studioRebuild -> "HALYN Rebuilt"
             glassDockPreview -> "HALYN Dock Studio"

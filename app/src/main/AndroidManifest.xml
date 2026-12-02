@@ -26,17 +26,15 @@
         <!-- ML Kit's optional on-device subject model; prefetch when supported. -->
         <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES"
             android:value="subject_segment"/>
-        <activity android:name=".MainActivity" android:exported="false"/>
-        <activity android:name=".RebuiltStudioActivity" android:exported="false"/>
-        <activity-alias
-            android:name=".HalynLauncher"
-            android:targetActivity="${launcherActivity}"
-            android:exported="true">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:screenOrientation="unspecified">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-        </activity-alias>
+        </activity>
         <service
             android:name=".ClockPlacementService"
             android:enabled="true"
