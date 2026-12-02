@@ -6,12 +6,14 @@ android {
     namespace = "com.oddf0x.halynmotion"
     compileSdk = 35
     defaultConfig {
+        val studioRebuild = project.findProperty("studioRebuild")?.toString() == "true"
         val glassDockPreview = project.findProperty("glassDockPreview")?.toString() == "true"
         val previewBuild = project.findProperty("quietPreview")?.toString() == "true"
         val repairPreview = project.findProperty("repairPreview")?.toString() == "true"
         val livingPreview = project.findProperty("livingPreview")?.toString() == "true"
         val fluidPreview = project.findProperty("fluidPreview")?.toString() == "true"
         applicationId = when {
+            studioRebuild -> "com.oddf0x.halynmotion.rebuild"
             glassDockPreview -> "com.oddf0x.halynmotion.dockstudiopreview"
             repairPreview -> "com.oddf0x.halynmotion.repairpreview"
             fluidPreview -> "com.oddf0x.halynmotion.fluidpreview"
@@ -19,7 +21,10 @@ android {
             previewBuild -> "com.oddf0x.halynmotion.quietpreview"
             else -> "com.oddf0x.halynmotion"
         }
+        manifestPlaceholders["launcherActivity"] = if (studioRebuild)
+            "com.oddf0x.halynmotion.RebuiltStudioActivity" else "com.oddf0x.halynmotion.MainActivity"
         manifestPlaceholders["appTitle"] = when {
+            studioRebuild -> "HALYN Rebuilt"
             glassDockPreview -> "HALYN Dock Studio"
             repairPreview -> "HALYN Repair Test"
             fluidPreview -> "HALYN Fluid Preview"
@@ -28,6 +33,7 @@ android {
             else -> "@string/app_name"
         }
         manifestPlaceholders["wallpaperTitle"] = when {
+            studioRebuild -> "HALYN Rebuilt Wallpaper"
             glassDockPreview -> "HALYN Dock Studio Wallpaper"
             repairPreview -> "HALYN Repair Wallpaper"
             fluidPreview -> "HALYN Fluid Wallpaper"
@@ -37,8 +43,8 @@ android {
         }
         minSdk = 33
         targetSdk = 35
-        versionCode = 46
-        versionName = "0.38.0"
+        versionCode = 100
+        versionName = "1.0.0-preview.1"
     }
     buildTypes {
         release {

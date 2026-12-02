@@ -165,9 +165,11 @@ class MotionPreferences(context: Context) {
         )
     }
 
-    // All previously bundled presets are retired. Old saved scene values become
-    // photo mode without deleting the user's downloaded image or credits.
-    private fun sanitizePreset(value: Int): Int = PhotoWallpaperStore.SCENE_INDEX
+    private val studioRebuild = context.packageName.endsWith(".rebuild")
+    // Keep the legacy build's photo-only contract. The independent studio
+    // enables only the named live scenes that have an editor entry point.
+    private fun sanitizePreset(value: Int): Int =
+        if (studioRebuild) StudioScenePolicy.sanitize(value) else PhotoWallpaperStore.SCENE_INDEX
 
     fun setPreset(value: Int) = preferences.edit().putInt("preset", sanitizePreset(value)).apply()
     fun photoImported() = preferences.edit()

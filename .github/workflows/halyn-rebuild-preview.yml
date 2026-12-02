@@ -1,0 +1,43 @@
+name: HALYN Rebuilt Preview
+on:
+  push:
+    branches: ['feature/halyn-rebuild']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platform-tools
+      - run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug -PstudioRebuild=true
+      - name: Verify signed APK and package
+        run: |
+          mkdir -p artifacts
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -q "package: name='com.oddf0x.halynmotion.rebuild' versionCode='100' versionName='1.0.0-preview.1'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -Fxq "sdkVersion:'33'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -Fxq "targetSdkVersion:'35'"
+          badging=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk")
+          grep -q "launchable-activity:.*HalynLauncher" <<<"$badging"
+          manifest=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump xmltree "$apk" AndroidManifest.xml)
+          grep -q 'targetActivity.*RebuiltStudioActivity' <<<"$manifest"
+          cp "$apk" artifacts/HALYN-Rebuilt-1.0.0-preview.1.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HALYN-Rebuilt-1.0.0-preview.1-APK
+          path: artifacts/HALYN-Rebuilt-1.0.0-preview.1.apk
+          if-no-files-found: error
