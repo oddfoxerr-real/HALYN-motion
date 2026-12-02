@@ -27,13 +27,13 @@ jobs:
         run: |
           mkdir -p artifacts
           apk=app/build/outputs/apk/debug/app-debug.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -q "package: name='com.oddf0x.halynmotion.studiopreview' versionCode='45' versionName='0.37.0'"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -q "package: name='com.oddf0x.halynmotion.dockstudiopreview' versionCode='46' versionName='0.38.0'"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -Fxq "sdkVersion:'33'"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -Fxq "targetSdkVersion:'35'"
-          cp "$apk" artifacts/HALYN-0.37.0-Layer-Studio.apk
+          cp "$apk" artifacts/HALYN-0.38.0-Dock-Studio.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: HALYN-0.37.0-Layer-Studio-APK
-          path: artifacts/HALYN-0.37.0-Layer-Studio.apk
+          name: HALYN-0.38.0-Dock-Studio-APK
+          path: artifacts/HALYN-0.38.0-Dock-Studio.apk
           if-no-files-found: error

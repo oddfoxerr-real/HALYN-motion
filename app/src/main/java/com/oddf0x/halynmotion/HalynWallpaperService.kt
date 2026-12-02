@@ -475,7 +475,8 @@ class HalynWallpaperService : WallpaperService() {
                 val photoViewport = viewport.takeIf { isPhoto }
                 val dockViewport = viewport.takeIf { canDraw }
                 glassDock.draw(canvas, dockViewport, preferences.raw.getInt(GlassDock.WIDTH, 86),
-                    preferences.raw.getInt(GlassDock.GAP, 5), preferences.raw.getInt(GlassDock.LENS, 60)) { sceneCanvas ->
+                    preferences.raw.getInt(GlassDock.GAP, GlassDock.DEFAULT_GAP), preferences.raw.getInt(GlassDock.LENS, 60),
+                    material = GlassDock.readMaterial(preferences.raw)) { sceneCanvas ->
                     renderer.draw(
                         sceneCanvas, settings,
                         (startedMs - startTimeMs) / 1000f,

@@ -64,6 +64,19 @@ class MainActivity : Activity() {
     }
     private lateinit var preview: LivePreview
     private lateinit var editorScroll: ScrollView
+    private lateinit var layerStrip: LinearLayout
+    private lateinit var quickStrip: LinearLayout
+    private lateinit var quickActions: LinearLayout
+    private lateinit var quickStatus: TextView
+    private lateinit var inspector: LinearLayout
+    private lateinit var inspectorHeading: TextView
+    private lateinit var inspectorContents: LinearLayout
+    private lateinit var previewButton: TextView
+    private var inspectorOpen = false
+    private var inspectorAdvanced = false
+    private var previewOnly = false
+    private var advancedPanel: LinearLayout? = null
+    private var dockToggle: Switch? = null
     private lateinit var layerRail: LinearLayout
     private lateinit var imageLayerControls: LinearLayout
     private lateinit var imageEditor: StudioImageEditor
@@ -144,35 +157,24 @@ class MainActivity : Activity() {
             setBackgroundColor(backgroundColor)
         }
         frame.setOnApplyWindowInsetsListener { view, insets ->
-            val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
             view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
             insets
         }
-        editorScroll = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            clipToPadding = false
-            isFillViewport = true
-        }
-        val column = vertical().apply { setPadding(dp(18), dp(13), dp(18), dp(100)) }
-        editorScroll.addView(column)
-        editorScroll.setOnScrollChangeListener { _, _, _, _, _ ->
-            if (::preview.isInitialized) preview.invalidate()
-        }
-        frame.addView(editorScroll, FrameLayout.LayoutParams(-1, -1))
-
+        val column = vertical().apply { setPadding(dp(14), 0, dp(14), dp(5)) }
+        frame.addView(column, FrameLayout.LayoutParams(-1, -1))
         buildHeader(column)
         buildPreview(column)
         buildLayers(column)
-        editorPanels = List(5) { vertical().also { panel -> column.addView(panel) } }
-        imageLayerControls = vertical()
-        column.addView(imageLayerControls)
+        buildQuickControls(column)
+        buildInspector(column)
         buildDepthStudio(editorPanels[0], editorPanels[4])
         buildGlassDock(editorPanels[1])
         buildWidgetStudio(editorPanels[2])
         buildClock(editorPanels[3])
         images = imageStore.load()
         selectLayer(savedInstanceState?.getString("studioLayer") ?: "background")
-        buildApplyBar(frame)
+        buildApplyBar(column)
 
         setContentView(frame)
         refreshScene()
@@ -191,39 +193,222 @@ class MainActivity : Activity() {
     private fun vertical() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
     private fun buildHeader(root: LinearLayout) {
-        root.addView(text("HALYN", 25f, ink, Typeface.BOLD).apply {
-            letterSpacing = .08f
-            setPadding(0, 0, 0, dp(3))
-        })
-        root.addView(text("Wallpaper studio", 13f, secondary).apply {
-            setPadding(0, 0, 0, dp(12))
-        })
-    }
-
-    private fun buildLayers(root: LinearLayout) {
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, dp(3))
         }
-        header.addView(text("Layers", 16f, ink, Typeface.BOLD), LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(studioButton("+ Add", "Add a layer") {
-            AlertDialog.Builder(this).setTitle("Add a layer")
-                .setItems(arrayOf("Image from Gallery", "Image from files", "Widget", "Cut out subject")) { _, item ->
-                    when (item) {
-                        0 -> chooseStudioImage(null)
-                        1 -> chooseStudioImage(null, browseFiles = true)
-                        2 -> selectLayer("widgets")
-                        3 -> selectLayer("cutout")
-                    }
-                }.show()
-        }, LinearLayout.LayoutParams(-2, dp(48)))
-        root.addView(header)
+        header.addView(text("HALYN", 22f, ink, Typeface.BOLD).apply { letterSpacing = .05f },
+            LinearLayout.LayoutParams(0, -2, 1f))
+        previewButton = studioButton("Preview") { showPreviewOnly(!previewOnly) }
+        header.addView(previewButton)
+        header.addView(studioButton("⋯", "More editor settings") { showAdvancedInspector() },
+            LinearLayout.LayoutParams(-2, dp(46)).apply { marginStart = dp(6) })
+        root.addView(header, LinearLayout.LayoutParams(-1, dp(52)))
+    }
+
+    private fun buildLayers(root: LinearLayout) {
+        layerStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         layerRail = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        root.addView(HorizontalScrollView(this).apply {
+        layerStrip.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
+            contentDescription = "Wallpaper layers. Swipe to see all layers."
             addView(layerRail)
-        }, LinearLayout.LayoutParams(-1, dp(52)))
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        layerStrip.addView(studioButton("+", "Add a wallpaper layer") { showAddLayer() },
+            LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(6) })
+        root.addView(layerStrip, LinearLayout.LayoutParams(-1, dp(50)))
+    }
+
+    private fun showAddLayer() {
+        AlertDialog.Builder(this).setTitle("Add a layer")
+            .setItems(arrayOf("Image from Gallery", "Image from files", "Widget", "Photo cutout", "Glass dock")) { _, item ->
+                when (item) {
+                    0 -> chooseStudioImage(null)
+                    1 -> chooseStudioImage(null, browseFiles = true)
+                    2 -> showWidgetChoices()
+                    3 -> { selectLayer("cutout"); openInspector() }
+                    4 -> { selectLayer("dock"); openInspector() }
+                }
+            }.show()
+    }
+
+    private fun buildQuickControls(root: LinearLayout) {
+        quickStrip = vertical()
+        quickStatus = text("", 12f, secondary).apply { setPadding(dp(2), dp(5), dp(2), dp(1)) }
+        quickStrip.addView(quickStatus)
+        quickActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        quickStrip.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(quickActions)
+        }, LinearLayout.LayoutParams(-1, dp(49)))
+        root.addView(quickStrip)
+    }
+
+    private fun refreshQuickControls() {
+        if (!::quickActions.isInitialized) return
+        quickActions.removeAllViews()
+        fun quick(label: String, description: String = label, action: () -> Unit) {
+            quickActions.addView(studioButton(label, description, action),
+                LinearLayout.LayoutParams(-2, dp(46)).apply { marginEnd = dp(6) })
+        }
+        val current = images.firstOrNull { it.id == selectedLayer }
+        quickStatus.text = when (selectedLayer) {
+            "background" -> if (importingPhoto) "Importing photo…" else activeSceneName.text
+            "dock" -> when (previewDockMode) {
+                GlassDockRenderer.Mode.OFF -> "Dock · Off"
+                GlassDockRenderer.Mode.REFRACTION -> "Dock · Live refraction"
+                GlassDockRenderer.Mode.TINT -> "Dock · Basic tint"
+            }
+            "widgets" -> if (editingWidgets) "Drag a widget to place it." else "Widgets on the wallpaper"
+            "clock" -> "Clock appearance"
+            "cutout" -> "Cutout stays aligned with the photo."
+            else -> "Drag to move. Pinch to resize or rotate."
+        }
+        when (selectedLayer) {
+            "background" -> {
+                quick("Gallery", "Choose a background photo") { if (!importingPhoto) chooseWallpaperPhoto() }
+                quick("Adjust", "Background framing and wallpaper sources") { openInspector() }
+            }
+            "dock" -> {
+                if (android.os.Build.VERSION.SDK_INT >= 34) {
+                    val on = prefs.raw.getBoolean(GlassDock.ENABLED, false)
+                    quick(if (on) "Hide dock" else "Show dock") {
+                        val toggle = dockToggle
+                        if (toggle != null) toggle.isChecked = !on
+                    }
+                }
+                quick("Materials", "Dock material and placement controls") { openInspector() }
+            }
+            "widgets" -> {
+                quick("+ Widget", "Add wallpaper widget") { showWidgetChoices() }
+                quick(if (editingWidgets) "Done" else "Place") { toggleWidgetEditor() }
+                quick("Adjust", "Selected widget settings") { openInspector() }
+            }
+            "clock" -> quick("Clock styles", "Clock face and time settings") { openInspector() }
+            "cutout" -> {
+                quick("Auto cutout") { openInspector(); startAutomaticMask() }
+                quick("Adjust", "Cutout, trace and depth controls") { openInspector() }
+            }
+            else -> if (current != null) {
+                quick("↻", "Reselect image from Gallery") { chooseStudioImage(current.id) }
+                quick("Adjust", "Image opacity, ordering and reset") { openInspector() }
+            }
+        }
+    }
+
+    private fun buildInspector(root: LinearLayout) {
+        inspector = vertical().apply {
+            background = rounded(cardColor, 21, borderColor)
+            setPadding(dp(13), 0, dp(13), dp(7))
+            visibility = View.GONE
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        inspectorHeading = text("", 16f, ink, Typeface.BOLD)
+        row.addView(inspectorHeading, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(studioButton("Done", "Close layer controls") { closeInspector() })
+        inspector.addView(row, LinearLayout.LayoutParams(-1, dp(49)))
+        inspectorContents = vertical()
+        editorScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = true
+            isFillViewport = false
+            addView(inspectorContents)
+        }
+        val inspectorHeight = minOf(dp(340), (resources.displayMetrics.heightPixels * .35f).roundToInt())
+        inspector.addView(editorScroll, LinearLayout.LayoutParams(-1, inspectorHeight.coerceAtLeast(dp(90))))
+        editorPanels = List(5) { vertical().also { panel -> inspectorContents.addView(panel) } }
+        imageLayerControls = vertical()
+        inspectorContents.addView(imageLayerControls)
+        root.addView(inspector, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+    }
+
+    private fun inspectorTitle(): String = when (selectedLayer) {
+        "background" -> "Background"
+        "dock" -> "Dock"
+        "widgets" -> "Widgets"
+        "clock" -> "Clock"
+        "cutout" -> "Photo cutout"
+        else -> "Image layer"
+    }
+
+    private fun openInspector() {
+        inspectorAdvanced = false
+        inspectorOpen = true
+        syncInspector()
+        editorScroll.scrollTo(0, 0)
+    }
+
+    private fun closeInspector() {
+        inspectorOpen = false
+        inspectorAdvanced = false
+        syncInspector()
+    }
+
+    private fun syncInspector() {
+        if (!::inspector.isInitialized) return
+        inspector.visibility = if (inspectorOpen && !previewOnly) View.VISIBLE else View.GONE
+        inspectorHeading.text = if (inspectorAdvanced) "Editor settings" else inspectorTitle()
+        val names = listOf("background", "dock", "widgets", "clock", "cutout")
+        editorPanels.forEachIndexed { index, panel ->
+            panel.visibility = if (!inspectorAdvanced && names[index] == selectedLayer) View.VISIBLE else View.GONE
+        }
+        imageLayerControls.visibility = if (!inspectorAdvanced && selectedLayer !in names) View.VISIBLE else View.GONE
+        advancedPanel?.visibility = if (inspectorAdvanced) View.VISIBLE else View.GONE
+    }
+
+    private fun showPreviewOnly(on: Boolean) {
+        previewOnly = on
+        previewButton.text = if (on) "Edit" else "Preview"
+        previewButton.contentDescription = if (on) "Return to editing" else "Preview without editing guides"
+        layerStrip.visibility = if (on) View.GONE else View.VISIBLE
+        quickStrip.visibility = if (on) View.GONE else View.VISIBLE
+        widgetGrid.visibility = if (!on && editingWidgets) View.VISIBLE else View.GONE
+        imageEditor.visibility = if (!on && selectedLayer != "widgets") View.VISIBLE else View.GONE
+        syncInspector()
+        preview.invalidate()
+    }
+
+    @Deprecated("Retain standard back behaviour outside the editor.")
+    override fun onBackPressed() {
+        when {
+            previewOnly -> showPreviewOnly(false)
+            inspectorOpen -> closeInspector()
+            editingWidgets -> toggleWidgetEditor()
+            else -> super.onBackPressed()
+        }
+    }
+
+    private fun showAdvancedInspector() {
+        if (previewOnly) showPreviewOnly(false)
+        if (advancedPanel == null) {
+            val panel = vertical()
+            advancedPanel = panel
+            inspectorContents.addView(panel)
+            val motion = disclosure(panel, "Motion and performance")
+            buildMotion(motion)
+            buildBehavior(motion)
+            refreshGyroModes()
+            refreshFps()
+            val colors = disclosure(panel, "Wallpaper colours")
+            buildColours(colors)
+            refreshPalette()
+            val gestures = disclosure(panel, "Record fluid gestures")
+            buildFluidGestures(gestures)
+            buildStarWindow(panel)
+            refreshStarDensity()
+            refreshStarEffects()
+            refreshSkyUi()
+            refreshScene()
+        }
+        inspectorAdvanced = true
+        inspectorOpen = true
+        syncInspector()
+        editorScroll.scrollTo(0, 0)
     }
 
     private fun studioButton(label: String, description: String = label, action: () -> Unit): TextView =
@@ -240,9 +425,9 @@ class MainActivity : Activity() {
 
     private fun refreshLayerRail() {
         layerRail.removeAllViews()
-        val layers = listOf("background" to "Background") +
+        val layers = listOf("background" to "Background", "dock" to "Dock") +
             images.mapIndexed { index, item -> item.id to "Image ${index + 1}" } +
-            listOf("cutout" to "Photo cutout", "widgets" to "Widgets", "clock" to "Clock", "dock" to "Dock")
+            listOf("cutout" to "Photo cutout", "widgets" to "Widgets", "clock" to "Clock")
         var picked: View? = null
         for ((id, title) in layers) {
             val current = id == selectedLayer
@@ -268,15 +453,15 @@ class MainActivity : Activity() {
         if (next != "widgets" && editingWidgets) toggleWidgetEditor()
         if (next != selectedLayer) inFlightImage = null
         selectedLayer = next
-        editorPanels.forEachIndexed { i, panel ->
-            panel.visibility = if (names[i] == next) View.VISIBLE else View.GONE
-        }
-        imageLayerControls.visibility = if (image == null) View.GONE else View.VISIBLE
-        imageEditor.visibility = if (next == "widgets") View.GONE else View.VISIBLE
+        if (next != "widgets" && !previewOnly) widgetGrid.visibility = View.GONE
+        imageEditor.visibility = if (previewOnly || next == "widgets") View.GONE else View.VISIBLE
+        inspectorAdvanced = false
+        syncInspector()
         imageEditor.selection = image
         if (image != null) buildImageControls(image)
         if (next == "dock") refreshDockStatus()
         refreshLayerRail()
+        refreshQuickControls()
         preview.invalidate()
     }
 
@@ -432,20 +617,21 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
         windowManager.defaultDisplay.getRealSize(size)
         val ratio = (size.y.toFloat() / size.x.coerceAtLeast(1)).coerceIn(.4f, 2.8f)
-        val availableWidth = (metrics.widthPixels - dp(36)).coerceAtLeast(dp(100))
-        val previewMaxHeight = (size.y * .48f).roundToInt().coerceAtMost(dp(430))
-        val previewWidth = minOf(availableWidth, (previewMaxHeight / ratio).roundToInt()).coerceAtLeast(dp(100))
-        val previewHeight = (previewWidth * ratio).roundToInt()
-        root.addView(shell, LinearLayout.LayoutParams(previewWidth, previewHeight).apply {
-            gravity = Gravity.CENTER_HORIZONTAL
-        })
-        activeSceneName = text("", 16f, ink, Typeface.BOLD).apply { setPadding(0, dp(10), 0, 0) }
-        activeMechanicDescription = text("", 12f, secondary).apply {
-            setPadding(0, dp(2), 0, dp(4))
-            maxLines = 2
+        val stage = object : FrameLayout(this) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val w = (View.MeasureSpec.getSize(widthMeasureSpec) - dp(10)).coerceAtLeast(1)
+                val h = (View.MeasureSpec.getSize(heightMeasureSpec) - dp(10)).coerceAtLeast(1)
+                val fitWidth = minOf(w, (h / ratio).roundToInt()).coerceAtLeast(1)
+                val fitHeight = (fitWidth * ratio).roundToInt().coerceAtLeast(1)
+                shell.layoutParams.width = fitWidth
+                shell.layoutParams.height = fitHeight
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            }
         }
-        root.addView(activeSceneName)
-        root.addView(activeMechanicDescription)
+        stage.addView(shell, FrameLayout.LayoutParams(1, 1, Gravity.CENTER))
+        root.addView(stage, LinearLayout.LayoutParams(-1, 0, 1f))
+        activeSceneName = text("", 16f, ink, Typeface.BOLD)
+        activeMechanicDescription = text("", 12f, secondary)
     }
 
     private fun buildOriginalRail(root: LinearLayout, title: String, indexes: List<Int>) {
@@ -564,44 +750,100 @@ class MainActivity : Activity() {
     }
 
     private fun buildGlassDock(root: LinearLayout) {
-        root.addView(section("Liquid Glass dock", "Bends your wallpaper behind the launcher’s own icons."))
-        val panel = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = rounded(cardColor, 22, borderColor)
-            setPadding(dp(16), dp(10), dp(16), dp(14))
-        }
-        val sliders = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.removeAllViews()
         val toggle = Switch(this).apply {
             text = "Show on Home screen"
             setTextColor(ink)
             minimumHeight = dp(48)
             isEnabled = android.os.Build.VERSION.SDK_INT >= 34
             isChecked = isEnabled && prefs.raw.getBoolean(GlassDock.ENABLED, false)
-            sliders.visibility = if (isChecked) View.VISIBLE else View.GONE
+            contentDescription = "Show the dock on Home screen only"
             setOnCheckedChangeListener { _, on ->
                 prefs.raw.edit().putBoolean(GlassDock.ENABLED, on).apply()
-                sliders.visibility = if (on) View.VISIBLE else View.GONE
                 preview.invalidate()
                 refreshDockStatus()
+                refreshQuickControls()
             }
         }
-        panel.addView(toggle)
-        fun slider(name: String, key: String, low: Int, high: Int, defaultValue: Int) {
-            val current = prefs.raw.getInt(key, defaultValue).coerceIn(low, high)
-            val label = text("$name · $current%", 12f, secondary)
-            label.setPadding(0, dp(7), 0, 0)
-            sliders.addView(label)
-            sliders.addView(SeekBar(this).apply {
+        dockToggle = toggle
+        root.addView(toggle)
+        dockDrawStatus = text("", 12f, secondary).apply { setPadding(0, dp(2), 0, dp(3)) }
+        dockStatus = text("", 12f, secondary).apply { setPadding(0, 0, 0, dp(12)) }
+        root.addView(dockDrawStatus)
+        root.addView(dockStatus)
+        refreshDockDrawLabel()
+        refreshDockStatus()
+        root.addView(text("Material", 15f, ink, Typeface.BOLD).apply { setPadding(0, dp(3), 0, dp(4)) })
+        val presets = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+
+        fun preset(name: String, tint: Int, amount: Int, gloss: Int, frost: Int) {
+            val active = prefs.raw.getInt(GlassDock.TINT, GlassDock.DEFAULT_TINT) == tint &&
+                prefs.raw.getInt(GlassDock.TINT_AMOUNT, GlassDock.DEFAULT_TINT_AMOUNT) == amount &&
+                prefs.raw.getInt(GlassDock.GLOSS, GlassDock.DEFAULT_GLOSS) == gloss &&
+                prefs.raw.getInt(GlassDock.FROST, GlassDock.DEFAULT_FROST) == frost
+            val button = studioButton(name, "$name glass material") {
+                prefs.raw.edit().putInt(GlassDock.TINT, tint).putInt(GlassDock.TINT_AMOUNT, amount)
+                    .putInt(GlassDock.GLOSS, gloss).putInt(GlassDock.FROST, frost).apply()
+                buildGlassDock(root)
+                preview.invalidate()
+            }.apply {
+                isSelected = active
+                if (active) {
+                    background = rounded(ink, 14)
+                    setTextColor(backgroundColor)
+                }
+            }
+            presets.addView(button, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginEnd = dp(5) })
+        }
+        preset("Clear", GlassDock.DEFAULT_TINT, GlassDock.DEFAULT_TINT_AMOUNT, GlassDock.DEFAULT_GLOSS, GlassDock.DEFAULT_FROST)
+        preset("Smoked", Color.rgb(29, 34, 45), 58, 49, 21)
+        preset("Frosted", Color.rgb(231, 237, 253), 28, 35, 85)
+        root.addView(presets)
+
+        val picked = prefs.raw.getInt(GlassDock.TINT, GlassDock.DEFAULT_TINT)
+        val tintRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(5), 0, 0)
+        }
+        val swatch = View(this).apply { background = rounded(picked, 11, borderColor) }
+        tintRow.addView(swatch, LinearLayout.LayoutParams(dp(33), dp(33)).apply { marginEnd = dp(9) })
+        tintRow.addView(text(hex(picked), 13f, secondary), LinearLayout.LayoutParams(0, -2, 1f))
+        tintRow.addView(studioButton("Tint colour", "Choose dock tint colour") {
+            ColorPickerDialog(this, picked) { color ->
+                prefs.raw.edit().putInt(GlassDock.TINT, color or -0x1000000).apply()
+                buildGlassDock(root)
+                preview.invalidate()
+            }.show()
+        })
+        root.addView(tintRow)
+        fun slider(parent: LinearLayout, name: String, key: String, low: Int, high: Int, default: Int) {
+            val current = prefs.raw.getInt(key, default).coerceIn(low, high)
+            val label = text("$name · $current%", 13f, secondary).apply { setPadding(0, dp(7), 0, 0) }
+            parent.addView(label)
+            parent.addView(SeekBar(this).apply {
                 contentDescription = name
                 max = high - low
                 progress = current - low
+                progressTintList = ColorStateList.valueOf(ink)
+                thumbTintList = ColorStateList.valueOf(ink)
+                minimumHeight = dp(40)
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(bar: SeekBar?, p: Int, fromUser: Boolean) {
-                        val value = p + low
+                    override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                        val value = progress + low
                         label.text = "$name · $value%"
                         if (fromUser) {
                             prefs.raw.edit().putInt(key, value).apply()
                             preview.invalidate()
+                            if (key == GlassDock.TINT_AMOUNT || key == GlassDock.GLOSS || key == GlassDock.FROST) {
+                                for (i in 0 until presets.childCount) {
+                                    (presets.getChildAt(i) as? TextView)?.let { chip ->
+                                        chip.isSelected = false
+                                        chip.background = rounded(cardColor, 14, borderColor)
+                                        chip.setTextColor(ink)
+                                    }
+                                }
+                            }
                         }
                     }
                     override fun onStartTrackingTouch(bar: SeekBar?) = Unit
@@ -609,19 +851,20 @@ class MainActivity : Activity() {
                 })
             })
         }
-        slider("Width", GlassDock.WIDTH, 60, 94, 86)
-        slider("Bottom gap", GlassDock.GAP, 2, 12, 5)
-        slider("Refraction", GlassDock.LENS, 10, 100, 60)
-        panel.addView(sliders)
-        dockStatus = text("", 13f, secondary).apply { setPadding(0, dp(6), 0, 0) }
-        panel.addView(dockStatus)
-        dockDrawStatus = text("", 13f, secondary).apply { setPadding(0, dp(8), 0, 0) }
-        panel.addView(dockDrawStatus)
-        refreshDockDrawLabel()
-        panel.addView(text("The dock sits on the screen, not inside the photo. Fit and Fill won’t turn it off.",
-            12f, secondary).apply { setPadding(0, dp(8), 0, 0) })
-        root.addView(panel)
-        refreshDockStatus()
+        slider(root, "Tint amount", GlassDock.TINT_AMOUNT, 0, 100, GlassDock.DEFAULT_TINT_AMOUNT)
+        slider(root, "Gloss", GlassDock.GLOSS, 0, 100, GlassDock.DEFAULT_GLOSS)
+        slider(root, "Frost", GlassDock.FROST, 0, 100, GlassDock.DEFAULT_FROST)
+        val placement = disclosure(root, "Placement & refraction")
+        slider(placement, "Width", GlassDock.WIDTH, 60, 94, 86)
+        slider(placement, "Bottom gap", GlassDock.GAP, 2, 12, GlassDock.DEFAULT_GAP)
+        slider(placement, "Refraction", GlassDock.LENS, 10, 100, 60)
+        root.addView(studioButton("Reset dock settings") {
+            prefs.raw.edit().remove(GlassDock.WIDTH).remove(GlassDock.GAP).remove(GlassDock.LENS)
+                .remove(GlassDock.TINT).remove(GlassDock.TINT_AMOUNT).remove(GlassDock.GLOSS).remove(GlassDock.FROST)
+                .apply()
+            buildGlassDock(root)
+            preview.invalidate()
+        }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
     }
 
     private fun refreshDockDrawLabel() {
@@ -655,8 +898,9 @@ class MainActivity : Activity() {
      * edits and only writes preferences when the gesture is complete.
      */
     private fun buildWidgetStudio(root: LinearLayout) {
-        root.addView(section("Widget studio",
-            "Move, resize and rotate wallpaper elements on a snap grid."))
+        root.addView(text("Place widgets on the canvas, then adjust the selected one here.", 12f, secondary).apply {
+            setPadding(0, 0, 0, dp(8))
+        })
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(cardColor, 22, borderColor)
@@ -730,21 +974,7 @@ class MainActivity : Activity() {
                 isClickable = true
                 isFocusable = true
                 contentDescription = "Add $label wallpaper widget"
-                setOnClickListener {
-                    if (!widgetStore.active()) widgetStore.activate(prefs.get())
-                    val added = widgetStore.add(kind)
-                    if (added == null) {
-                        Toast.makeText(this@MainActivity,
-                            "Maximum of 12 wallpaper elements", Toast.LENGTH_SHORT).show()
-                        return@setOnClickListener
-                    }
-                    selectedWidgetId = added.id
-                    if (!editingWidgets) enterWidgetEditor()
-                    stagedWidgets = widgetStore.load()
-                    widgetGrid.replace(stagedWidgets.orEmpty(), added.id)
-                    refreshWidgetControls()
-                    preview.invalidate()
-                }
+                setOnClickListener { addStudioWidget(kind) }
             }
             addRail.addView(chip, LinearLayout.LayoutParams(-2, dp(44)).apply {
                 marginEnd = dp(7)
@@ -763,6 +993,30 @@ class MainActivity : Activity() {
         refreshWidgetControls()
     }
 
+    private fun showWidgetChoices() {
+        val kinds = WallpaperWidget.KINDS
+        val labels = kinds.map { WallpaperWidget.LABELS[it] ?: it }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Add a wallpaper widget").setItems(labels) { _, index ->
+            addStudioWidget(kinds[index])
+        }.show()
+    }
+
+    private fun addStudioWidget(kind: String) {
+        if (selectedLayer != "widgets") selectLayer("widgets")
+        if (!widgetStore.active()) widgetStore.activate(prefs.get())
+        val added = widgetStore.add(kind) ?: run {
+            Toast.makeText(this, "You can add up to 12 widgets.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        selectedWidgetId = added.id
+        if (!editingWidgets) enterWidgetEditor()
+        stagedWidgets = widgetStore.load()
+        widgetGrid.replace(stagedWidgets.orEmpty(), added.id)
+        refreshWidgetControls()
+        refreshQuickControls()
+        preview.invalidate()
+    }
+
     private fun toggleWidgetEditor() {
         if (editingWidgets) {
             editingWidgets = false
@@ -774,6 +1028,7 @@ class MainActivity : Activity() {
         } else {
             enterWidgetEditor()
         }
+        refreshQuickControls()
     }
 
     private fun enterWidgetEditor() {
@@ -784,7 +1039,7 @@ class MainActivity : Activity() {
             items.any { it.id == id }
         } ?: items.firstOrNull()?.id
         widgetGrid.replace(items, selectedWidgetId)
-        widgetGrid.visibility = View.VISIBLE
+        widgetGrid.visibility = if (previewOnly) View.GONE else View.VISIBLE
         widgetEditButton.text = "Done editing  ✓"
         editorScroll.smoothScrollTo(0, 0)
         refreshWidgetControls()
@@ -973,7 +1228,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildDepthStudio(root: LinearLayout, depth: LinearLayout) {
-        root.addView(section("Wallpaper", "Pick a photo or a built-in animated scene."))
+        root.addView(activeMechanicDescription.apply { setPadding(0, 0, 0, dp(8)) })
         importButton = text("Choose photo", 14f, backgroundColor, Typeface.BOLD).apply {
             gravity = Gravity.CENTER
             minimumHeight = dp(52)
@@ -1446,7 +1701,7 @@ class MainActivity : Activity() {
     }
 
     private fun buildClock(root: LinearLayout) {
-        root.addView(section("Clock", "Clock face and time settings. Off hides clocks without removing other widgets."))
+        root.addView(text("Off hides clocks without removing other widgets.", 12f, secondary))
         root.addView(text("Use Widgets to move, resize or colour a placed clock.", 12f, secondary).apply {
             setPadding(0, 0, 0, dp(8))
         })
@@ -1817,6 +2072,7 @@ class MainActivity : Activity() {
             importingPhoto = true
             importButton.isEnabled = false
             importButton.text = "Importing photo…"
+            refreshQuickControls()
             Thread {
                 val installed = PhotoWallpaperStore(applicationContext).install(uri)
                 runOnUiThread {
@@ -2397,10 +2653,10 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun buildApplyBar(root: FrameLayout) {
+    private fun buildApplyBar(root: LinearLayout) {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(9), dp(18), dp(9))
+            setPadding(0, dp(7), 0, dp(1))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(Color.rgb(22, 23, 27), backgroundColor)
@@ -2416,7 +2672,7 @@ class MainActivity : Activity() {
             setOnClickListener { openWallpaperPicker() }
         }
         bar.addView(apply, LinearLayout.LayoutParams(-1, dp(54)))
-        root.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        root.addView(bar, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun refreshScene() {
@@ -2468,6 +2724,7 @@ class MainActivity : Activity() {
                 (prefs.raw.getString("online_resolution", "") ?: "")
         }
         refreshOriginalCards()
+        refreshQuickControls()
         if (::auraCyberControls.isInitialized) {
             auraCyberControls.visibility = if (AuraCyberRenderer.isAuraCyber(selected))
                 View.VISIBLE else View.GONE
@@ -2683,6 +2940,7 @@ class MainActivity : Activity() {
             return
         }
         if (prefs.get().preset == PhotoWallpaperStore.SCENE_INDEX && !PhotoWallpaperStore(this).available()) {
+            showPreviewOnly(false)
             selectLayer("background")
             Toast.makeText(this, "Choose a photo or pick a built-in live wallpaper.", Toast.LENGTH_LONG).show()
             return
@@ -2856,8 +3114,8 @@ class MainActivity : Activity() {
             }
             glassBounds.set(0f, 0f, width.toFloat(), height.toFloat())
             val dockMode = glassDock.draw(canvas, glassBounds.takeIf { prefs.raw.getBoolean(GlassDock.ENABLED, false) },
-                prefs.raw.getInt(GlassDock.WIDTH, 86), prefs.raw.getInt(GlassDock.GAP, 5),
-                prefs.raw.getInt(GlassDock.LENS, 60)) { sceneCanvas ->
+                prefs.raw.getInt(GlassDock.WIDTH, 86), prefs.raw.getInt(GlassDock.GAP, GlassDock.DEFAULT_GAP),
+                prefs.raw.getInt(GlassDock.LENS, 60), material = GlassDock.readMaterial(prefs.raw)) { sceneCanvas ->
                 renderer.draw(
                     sceneCanvas, state,
                     (SystemClock.uptimeMillis() - startTime) / 1000f,
@@ -2881,7 +3139,10 @@ class MainActivity : Activity() {
             }
             if (dockMode != previewDockMode) {
                 previewDockMode = dockMode
-                post { refreshDockDrawLabel() }
+                post {
+                    refreshDockDrawLabel()
+                    if (selectedLayer == "dock") refreshQuickControls()
+                }
             }
             if (running && getLocalVisibleRect(visibleBounds)) {
                 // A motionless photo without a clock needs no redraw loop;
