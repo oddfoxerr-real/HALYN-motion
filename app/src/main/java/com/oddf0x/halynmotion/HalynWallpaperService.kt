@@ -33,6 +33,9 @@ class HalynWallpaperService : WallpaperService() {
         private val preferences = MotionPreferences(this@HalynWallpaperService)
         private val renderer = HalynRenderer(this@HalynWallpaperService)
         private val glassDock = GlassDockRenderer()
+        private val imageStore = StudioImageStore(this@HalynWallpaperService)
+        private val imageRenderer = StudioImageRenderer(imageStore)
+        private var studioImages = imageStore.load()
         private val keyguard = getSystemService(KeyguardManager::class.java)
         private val power = getSystemService(PowerManager::class.java)
         private var awake = false
@@ -244,6 +247,7 @@ class HalynWallpaperService : WallpaperService() {
                 awake = power?.isInteractive == true
                 if (Build.VERSION.SDK_INT >= 34) recordDockScope(wallpaperFlags)
                 settings = preferences.get()
+                studioImages = imageStore.load()
                 refresh()
             } else {
                 stopFrames()
@@ -267,7 +271,7 @@ class HalynWallpaperService : WallpaperService() {
             offsetY = if (yOffset.isFinite()) yOffset.coerceIn(0f, 1f) else .5f
             pixelOffsetX = xPixelOffset
             pixelOffsetY = yPixelOffset
-            if (settings.preset == PhotoWallpaperStore.SCENE_INDEX ||
+            if (settings.preset == PhotoWallpaperStore.SCENE_INDEX || studioImages.isNotEmpty() ||
                 preferences.raw.getBoolean(GlassDock.ENABLED, false)) scheduleFrame(immediate = true)
         }
 
@@ -352,6 +356,7 @@ class HalynWallpaperService : WallpaperService() {
         }
 
         override fun onSharedPreferenceChanged(prefs: SharedPreferences?, key: String?) {
+            if (key == StudioImageStore.KEY) studioImages = imageStore.load()
             if (key == "star_recenter_token") spatialTracker.recenter()
             if (key == "star_warp_token") {
                 // Location tracking is for the terrestrial sky. Hyperspace
@@ -459,14 +464,14 @@ class HalynWallpaperService : WallpaperService() {
                 val canDraw = enabled && (GlassDock.allowed(Build.VERSION.SDK_INT, flags, locked, awake) ||
                     (isPreview && awake && !locked))
                 val isPhoto = settings.preset == PhotoWallpaperStore.SCENE_INDEX
-                val viewport = if (isPhoto || canDraw) {
+                val viewport = run {
                     val bounds = WallpaperViewport.resolve(canvas.width, canvas.height,
                         if (isPreview) canvas.width else physicalDisplayWidth,
                         if (isPreview) canvas.height else physicalDisplayHeight,
                         pixelOffsetX, pixelOffsetY, offsetX, offsetY)
                     visibleViewport.apply { set(bounds.left.toFloat(), bounds.top.toFloat(),
                         (bounds.left + bounds.width).toFloat(), (bounds.top + bounds.height).toFloat()) }
-                } else null
+                }
                 val photoViewport = viewport.takeIf { isPhoto }
                 val dockViewport = viewport.takeIf { canDraw }
                 glassDock.draw(canvas, dockViewport, preferences.raw.getInt(GlassDock.WIDTH, 86),
@@ -484,15 +489,16 @@ class HalynWallpaperService : WallpaperService() {
                         photoViewport = photoViewport
                     )
                     if (widgetRenderer.active()) {
-                        widgetRenderer.draw(sceneCanvas, settings, photoViewport)
+                        widgetRenderer.draw(sceneCanvas, settings, viewport)
                     } else {
-                        clockRenderer.draw(sceneCanvas, settings, photoViewport = photoViewport)
+                        clockRenderer.draw(sceneCanvas, settings, photoViewport = viewport)
                     }
                     // Reuse the exact same gyro pose for background/foreground;
                     // otherwise a moving ridge can visibly shear around the clock.
                     renderer.drawForeground(
                         sceneCanvas, settings, tilt, offsetX, photoViewport = photoViewport
                     )
+                    imageRenderer.draw(sceneCanvas, viewport, studioImages)
                 }
             } catch (_: IllegalArgumentException) {
                 // The system may be replacing the wallpaper surface.

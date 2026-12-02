@@ -2,6 +2,8 @@ package com.oddf0x.halynmotion
 
 import android.app.WallpaperManager
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
@@ -26,23 +28,33 @@ internal class GlassDockRenderer {
     private var previous: Parameters? = null
     private var unavailable = false
 
+    enum class Mode { OFF, REFRACTION, TINT }
+
+    private val tintPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tintBounds = RectF()
+
     private data class Parameters(val w: Int, val h: Int, val x: Float, val y: Float,
                                   val a: Float, val r: Float, val strength: Float)
 
     fun draw(target: Canvas, viewport: RectF?, width: Int, gap: Int, strength: Int,
-             compose: (Canvas) -> Unit) {
-        if (viewport == null || !target.isHardwareAccelerated || unavailable ||
-            target.width < 2 || target.height < 2) {
+             compose: (Canvas) -> Unit): Mode {
+        if (viewport == null || target.width < 2 || target.height < 2) {
             if (previous != null) { node.discardDisplayList(); previous = null }
             compose(target)
-            return
+            return Mode.OFF
         }
         val radius = min(viewport.width() * .087f, viewport.height() * .052f)
         val p = Parameters(target.width, target.height, viewport.centerX(),
             viewport.bottom - viewport.height() * gap.coerceIn(2, 12) / 100f - radius,
             viewport.width() * width.coerceIn(60, 94) / 200f, radius,
             strength.coerceIn(10, 100) / 100f)
-        try {
+        fun tint(): Mode {
+            compose(target)
+            drawBasicTint(target, p)
+            return Mode.TINT
+        }
+        if (unavailable || !target.isHardwareAccelerated) return tint()
+        val recorded = try {
             if (p != previous) {
                 val glass = shader ?: RuntimeShader(OPTICS).also { shader = it }
                 glass.setFloatUniform("extent", p.w.toFloat(), p.h.toFloat())
@@ -52,15 +64,36 @@ internal class GlassDockRenderer {
                 node.setRenderEffect(RenderEffect.createRuntimeShaderEffect(glass, "scene"))
                 previous = p
             }
+            node.beginRecording(p.w, p.h)
         } catch (_: RuntimeException) {
-            // Unsupported hardware: preserve the original wallpaper rather than showing a fake dock.
             unavailable = true
-            compose(target)
-            return
+            return tint()
         }
-        val recorded = node.beginRecording(p.w, p.h)
-        try { compose(recorded) } finally { node.endRecording() }
-        target.drawRenderNode(node)
+        try {
+            compose(recorded)
+        } finally {
+            node.endRecording()
+        }
+        return try {
+            target.drawRenderNode(node)
+            Mode.REFRACTION
+        } catch (_: RuntimeException) {
+            unavailable = true
+            tint()
+        }
+    }
+
+    private fun drawBasicTint(canvas: Canvas, p: Parameters) {
+        tintBounds.set(p.x - p.a, p.y - p.r, p.x + p.a, p.y + p.r)
+        tintPaint.style = Paint.Style.FILL
+        tintPaint.color = Color.argb(96, 29, 33, 41)
+        canvas.drawRoundRect(tintBounds, p.r, p.r, tintPaint)
+        tintPaint.color = Color.argb(49, 231, 238, 255)
+        canvas.drawRoundRect(tintBounds, p.r, p.r, tintPaint)
+        tintPaint.style = Paint.Style.STROKE
+        tintPaint.strokeWidth = (p.r * .035f).coerceAtLeast(1f)
+        tintPaint.color = Color.argb(151, 230, 240, 255)
+        canvas.drawRoundRect(tintBounds, p.r, p.r, tintPaint)
     }
 
     companion object {

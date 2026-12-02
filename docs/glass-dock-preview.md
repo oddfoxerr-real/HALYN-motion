@@ -41,3 +41,25 @@ Choose **Choose photo** for Android’s photo picker, or **Browse device files**
 for downloads and other files. An automatic subject cutout now changes only
 the photo layers. **Clock → Off** hides clocks without removing other widgets;
 adding a Clock widget explicitly turns it back on.
+
+## 0.37.0 integrated Layer Studio preview
+
+Choose a background on the canvas, then use **Layers → + Add** to add images
+from Gallery or Files. Images have their own truthful aspect ratio, position,
+scale, rotation, opacity and placement in the image stack. Drag, pinch, or use
+the corner handles. The circular arrow changes just that image. A background
+replacement leaves independent image layers in place. Automatic and traced
+photo cutouts are still tied to the source photo, since their job is to match
+the exact pixels in that photo.
+
+Layer selection swaps only the controls for that layer. Widgets retain their
+canvas editor and the Clock layer retains face and time settings. The Dock
+layer reports whether the in-app preview selected the refractive pipeline or a
+plain tint fallback; it never bypasses the Home-only gate on a real lock or
+shared wallpaper surface.
+
+Device test list: import a portrait background and a landscape foreground, drag
+and pinch/twist, change opacity, add a second image and reorder; replace the
+background; preview and apply on Home only; repeat with Fit/Fill/Auto and a
+built-in scene. Check that lock, AOD and a shared Home+Lock never show the dock.
+A physical One UI device is needed to verify the visual result.
