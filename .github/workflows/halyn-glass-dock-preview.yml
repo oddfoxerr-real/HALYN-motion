@@ -28,10 +28,10 @@ jobs:
           mkdir -p artifacts
           apk=app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$apk"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -q "package: name='com.oddf0x.halynmotion.glasspreview' versionCode='43' versionName='0.36.0'"
-          cp "$apk" artifacts/HALYN-0.36.0-Glass-Dock.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -q "package: name='com.oddf0x.halynmotion.studiopreview' versionCode='44' versionName='0.36.1'"
+          cp "$apk" artifacts/HALYN-0.36.1-Glass-Dock.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: HALYN-0.36.0-Glass-Dock-APK
-          path: artifacts/HALYN-0.36.0-Glass-Dock.apk
+          name: HALYN-0.36.1-Glass-Dock-APK
+          path: artifacts/HALYN-0.36.1-Glass-Dock.apk
           if-no-files-found: error

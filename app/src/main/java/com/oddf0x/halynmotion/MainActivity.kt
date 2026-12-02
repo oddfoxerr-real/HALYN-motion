@@ -12,6 +12,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Outline
+import android.graphics.Point
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -24,6 +25,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.WindowInsets
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -60,6 +62,17 @@ class MainActivity : Activity() {
             })
     }
     private lateinit var preview: LivePreview
+    private lateinit var editorScroll: ScrollView
+    private lateinit var editorTabs: LinearLayout
+    private lateinit var editorPanels: List<LinearLayout>
+    private lateinit var dockStatus: TextView
+    private lateinit var photoSettings: LinearLayout
+    private lateinit var photoButton: TextView
+    private lateinit var importButton: TextView
+    private var editorTab = 0
+    private var importingPhoto = false
+    private var galleryLoaded = false
+    private val lastDockScope by lazy { getSharedPreferences(GlassDock.DIAGNOSTICS, MODE_PRIVATE) }
     private val widgetStore by lazy { WallpaperWidgetStore(this) }
     private lateinit var widgetGrid: WidgetGridEditor
     private lateinit var widgetControls: LinearLayout
@@ -118,24 +131,32 @@ class MainActivity : Activity() {
         val frame = FrameLayout(this).apply {
             setBackgroundColor(backgroundColor)
         }
-        val scroll = ScrollView(this).apply {
+        frame.setOnApplyWindowInsetsListener { view, insets ->
+            val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            insets
+        }
+        editorScroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             clipToPadding = false
             isFillViewport = true
         }
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(22), dp(22), dp(136))
+        val column = vertical().apply { setPadding(dp(18), dp(13), dp(18), dp(100)) }
+        editorScroll.addView(column)
+        editorScroll.setOnScrollChangeListener { _, _, _, _, _ ->
+            if (::preview.isInitialized) preview.invalidate()
         }
-        scroll.addView(column)
-        frame.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        frame.addView(editorScroll, FrameLayout.LayoutParams(-1, -1))
 
         buildHeader(column)
+        buildTabs(column)
         buildPreview(column)
-        buildGlassDock(column)
-        buildWidgetStudio(column)
-        buildDepthStudio(column)
-        buildClock(column)
+        editorPanels = List(4) { vertical().also { panel -> column.addView(panel) } }
+        buildDepthStudio(editorPanels[0])
+        buildGlassDock(editorPanels[1])
+        buildWidgetStudio(editorPanels[2])
+        buildClock(editorPanels[3])
+        selectEditorTab(savedInstanceState?.getInt("editorTab") ?: 0, moveScroll = false)
         buildApplyBar(frame)
 
         setContentView(frame)
@@ -146,26 +167,74 @@ class MainActivity : Activity() {
         syncMotionTracking()
     }
 
-    private fun buildHeader(root: LinearLayout) {
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        top.addView(text("H A L Y N", 12f, ink, Typeface.BOLD).apply {
-            letterSpacing = .16f
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        top.addView(text("MOTION STUDIO", 10f, subtle, Typeface.BOLD).apply {
-            letterSpacing = .14f
-        })
-        root.addView(top)
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt("editorTab", editorTab)
+        super.onSaveInstanceState(outState)
+    }
 
-        root.addView(text("Real art. Your way.", 32f, ink, Typeface.BOLD).apply {
-            setPadding(0, dp(20), 0, 0)
-            letterSpacing = -.035f
+    private fun vertical() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+    private fun buildHeader(root: LinearLayout) {
+        root.addView(text("HALYN", 25f, ink, Typeface.BOLD).apply {
+            letterSpacing = .08f
+            setPadding(0, 0, 0, dp(3))
         })
-        root.addView(text("High-resolution photography from real creators, carefully sourced.", 14f, secondary).apply {
-            setPadding(0, dp(5), 0, dp(24))
+        root.addView(text("Wallpaper studio", 13f, secondary).apply {
+            setPadding(0, 0, 0, dp(12))
         })
+    }
+
+    private fun buildTabs(root: LinearLayout) {
+        editorTabs = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = rounded(cardColor, 18, borderColor)
+        }
+        root.addView(editorTabs, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+    }
+
+    private fun selectEditorTab(requested: Int, moveScroll: Boolean = true) {
+        val old = editorTab
+        editorTab = requested.coerceIn(0, editorPanels.lastIndex)
+        if (old != editorTab && editingWidgets) toggleWidgetEditor()
+        editorPanels.forEachIndexed { i, panel -> panel.visibility = if (i == editorTab) View.VISIBLE else View.GONE }
+        editorTabs.removeAllViews()
+        listOf("Wallpaper", "Dock", "Widgets", "Clock").forEachIndexed { i, name ->
+            val selected = i == editorTab
+            val button = text(name, 12f, if (selected) backgroundColor else ink, Typeface.BOLD).apply {
+                gravity = Gravity.CENTER
+                minimumHeight = dp(48)
+                isSelected = selected
+                isFocusable = true
+                isClickable = true
+                background = if (selected) rounded(ink, 14) else null
+                setOnClickListener { if (i != editorTab) selectEditorTab(i) }
+            }
+            editorTabs.addView(button, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        if (editorTab == 1) refreshDockStatus()
+        if (moveScroll) editorScroll.smoothScrollTo(0, 0)
+    }
+
+    private fun disclosure(parent: LinearLayout, title: String, opened: (() -> Unit)? = null): LinearLayout {
+        val body = vertical().apply { visibility = View.GONE }
+        val button = text("$title   +", 14f, ink, Typeface.BOLD).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(52)
+            setPadding(dp(14), dp(5), dp(14), dp(5))
+            background = rounded(cardColor, 14, borderColor)
+            isFocusable = true
+            isClickable = true
+            setOnClickListener {
+                val expand = body.visibility != View.VISIBLE
+                body.visibility = if (expand) View.VISIBLE else View.GONE
+                text = if (expand) "$title   −" else "$title   +"
+                if (expand) opened?.invoke()
+            }
+        }
+        parent.addView(button, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(9) })
+        parent.addView(body)
+        return body
     }
 
     private fun buildPreview(root: LinearLayout) {
@@ -184,32 +253,6 @@ class MainActivity : Activity() {
             isClickable = true
         }
         shell.addView(preview, FrameLayout.LayoutParams(-1, -1))
-
-        val chip = text("WALLPAPER PREVIEW", 10f, ink, Typeface.BOLD).apply {
-            letterSpacing = .1f
-            background = rounded(Color.argb(175, 13, 14, 20), 16)
-            setPadding(dp(14), dp(9), dp(14), dp(9))
-        }
-        shell.addView(chip, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
-            setMargins(dp(18), dp(18), 0, 0)
-        })
-
-        val foot = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.TRANSPARENT, Color.argb(230, 7, 9, 16))
-            )
-            setPadding(dp(20), dp(45), dp(20), dp(21))
-        }
-        activeSceneName = text("", 24f, ink, Typeface.BOLD)
-        foot.addView(activeSceneName)
-        activeMechanicDescription = text("", 12f, Color.rgb(205, 205, 215)).apply {
-            setPadding(0, dp(5), 0, 0)
-            maxLines = 3
-        }
-        foot.addView(activeMechanicDescription)
-        shell.addView(foot, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
 
         widgetGrid = WidgetGridEditor(
             this,
@@ -232,11 +275,26 @@ class MainActivity : Activity() {
         }
         shell.addView(widgetGrid, FrameLayout.LayoutParams(-1, -1))
 
-        val density = resources.displayMetrics
-        val availableWidth = (density.widthPixels / density.density).toInt() - 44
-        // Keeps a phone-like canvas while avoiding an overwhelming preview on small devices.
-        val heightDp = (availableWidth * 1.50f).roundToInt().coerceIn(375, 550)
-        root.addView(shell, LinearLayout.LayoutParams(-1, dp(heightDp)))
+        // Keep the Home-screen composition intact. Scale both dimensions
+        // together, instead of shortening the preview or overlaying its bottom.
+        val metrics = resources.displayMetrics
+        val size = Point(metrics.widthPixels, metrics.heightPixels)
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay.getRealSize(size)
+        val ratio = (size.y.toFloat() / size.x.coerceAtLeast(1)).coerceIn(.4f, 2.8f)
+        val availableWidth = (metrics.widthPixels - dp(36)).coerceAtLeast(dp(100))
+        val previewWidth = minOf(availableWidth, (dp(430) / ratio).roundToInt())
+        val previewHeight = (previewWidth * ratio).roundToInt()
+        root.addView(shell, LinearLayout.LayoutParams(previewWidth, previewHeight).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        })
+        activeSceneName = text("", 16f, ink, Typeface.BOLD).apply { setPadding(0, dp(10), 0, 0) }
+        activeMechanicDescription = text("", 12f, secondary).apply {
+            setPadding(0, dp(2), 0, dp(4))
+            maxLines = 2
+        }
+        root.addView(activeSceneName)
+        root.addView(activeMechanicDescription)
     }
 
     private fun buildOriginalRail(root: LinearLayout, title: String, indexes: List<Int>) {
@@ -268,6 +326,7 @@ class MainActivity : Activity() {
                     syncStarTracking()
                     syncMotionTracking()
                     preview.invalidate()
+                    editorScroll.smoothScrollTo(0, 0)
                 }
             }
             val artwork = SceneTilePreview(index).apply {
@@ -322,7 +381,7 @@ class MainActivity : Activity() {
     private fun refreshPhotoFitChoices() {
         if (!::photoFitChoices.isInitialized) return
         photoFitChoices.removeAllViews()
-        val names = listOf("Full image", "Fill screen", "Auto")
+        val names = listOf("Fit", "Fill", "Auto")
         val current = prefs.get().photoFitMode
         names.forEachIndexed { index, label ->
             val selected = current == index
@@ -372,6 +431,7 @@ class MainActivity : Activity() {
                 prefs.raw.edit().putBoolean(GlassDock.ENABLED, on).apply()
                 sliders.visibility = if (on) View.VISIBLE else View.GONE
                 preview.invalidate()
+                refreshDockStatus()
             }
         }
         panel.addView(toggle)
@@ -402,10 +462,28 @@ class MainActivity : Activity() {
         slider("Bottom gap", GlassDock.GAP, 2, 12, 5)
         slider("Refraction", GlassDock.LENS, 10, 100, 60)
         panel.addView(sliders)
-        panel.addView(text(if (toggle.isEnabled)
-            "Apply HALYN to Home screen only. The dock is hidden when Home and Lock share one wallpaper."
-            else "Android 14 or newer is required to keep the dock off the lock screen.", 12f, secondary))
+        dockStatus = text("", 13f, secondary).apply { setPadding(0, dp(6), 0, 0) }
+        panel.addView(dockStatus)
+        panel.addView(text("The dock sits on the screen, not inside the photo. Fit and Fill won’t turn it off.",
+            12f, secondary).apply { setPadding(0, dp(8), 0, 0) })
         root.addView(panel)
+        refreshDockStatus()
+    }
+
+    private fun refreshDockStatus() {
+        if (!::dockStatus.isInitialized) return
+        val installed = runCatching {
+            WallpaperManager.getInstance(this).wallpaperInfo?.component ==
+                ComponentName(this, HalynWallpaperService::class.java)
+        }.getOrDefault(false)
+        dockStatus.text = when {
+            android.os.Build.VERSION.SDK_INT < 34 -> "Home-only dock needs Android 14 or newer."
+            !prefs.raw.getBoolean(GlassDock.ENABLED, false) -> "Dock off. Turn it on to see it in the preview."
+            !installed -> "Preview on. Tap Apply, then choose Home screen only."
+            lastDockScope.getInt(GlassDock.SCOPE, 0) == WallpaperManager.FLAG_SYSTEM ->
+                "Home-only wallpaper detected. Swipe Home to check the dock."
+            else -> "Android hasn’t confirmed Home only. Set a separate Lock screen wallpaper, then apply HALYN to Home only."
+        }
     }
 
     /**
@@ -545,6 +623,7 @@ class MainActivity : Activity() {
         widgetGrid.replace(items, selectedWidgetId)
         widgetGrid.visibility = View.VISIBLE
         widgetEditButton.text = "Done editing  ✓"
+        editorScroll.smoothScrollTo(0, 0)
         refreshWidgetControls()
         preview.invalidate()
     }
@@ -731,33 +810,48 @@ class MainActivity : Activity() {
     }
 
     private fun buildDepthStudio(root: LinearLayout) {
-        root.addView(section("Wallpaper editor",
-            "Choose your image, apply automatic depth, and control the clock."))
-        val import = text("Import photograph from device  ›", 14f, ink, Typeface.BOLD).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(17), dp(10), dp(17), dp(10))
-            minHeight = dp(54)
+        root.addView(section("Wallpaper", "Pick a photo or a built-in animated scene."))
+        importButton = text("Choose photo", 14f, backgroundColor, Typeface.BOLD).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = dp(52)
+            background = rounded(ink, 14)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { if (!importingPhoto) chooseWallpaperPhoto() }
+        }
+        root.addView(importButton, LinearLayout.LayoutParams(-1, -2))
+        photoButton = text("Use saved photo", 14f, ink, Typeface.BOLD).apply {
+            gravity = Gravity.CENTER
+            minimumHeight = dp(48)
             background = rounded(cardColor, 14, borderColor)
             isClickable = true
             isFocusable = true
-            contentDescription = "Import a photograph from the phone"
-            setOnClickListener { chooseWallpaperPhoto() }
+            setOnClickListener {
+                prefs.setPreset(PhotoWallpaperStore.SCENE_INDEX)
+                refreshScene()
+                syncStarTracking()
+                syncMotionTracking()
+                preview.invalidate()
+                editorScroll.smoothScrollTo(0, 0)
+            }
         }
-        root.addView(import, LinearLayout.LayoutParams(-1, -2))
-        root.addView(text("IMAGE FRAMING", 11f, subtle, Typeface.BOLD).apply {
-            letterSpacing = .12f
-            setPadding(0, dp(17), 0, dp(10))
+        root.addView(photoButton, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        photoSettings = vertical()
+        root.addView(photoSettings)
+        photoSettings.addView(text("Photo framing", 13f, secondary, Typeface.BOLD).apply {
+            setPadding(0, dp(13), 0, dp(6))
         })
         photoFitChoices = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        root.addView(photoFitChoices, LinearLayout.LayoutParams(-1, dp(48)))
+        photoSettings.addView(photoFitChoices, LinearLayout.LayoutParams(-1, dp(48)))
         refreshPhotoFitChoices()
-        root.addView(text(
-            "Full image preserves the complete picture. Auto only fills when cropping is negligible.",
+        photoSettings.addView(text(
+            "Fit keeps the whole photo. Fill crops the edges. Auto only fills when the crop is small.",
             12f, secondary
-        ).apply { setPadding(dp(2), dp(8), dp(2), dp(6)) })
+        ).apply { setPadding(dp(2), dp(7), dp(2), dp(5)) })
+        val depth = disclosure(photoSettings, "Subject layers")
 
         // Curated file titles resolve through the Commons API to current real thumbnails.
         // No proprietary or generated wallpaper is bundled with the application.
@@ -775,9 +869,10 @@ class MainActivity : Activity() {
             refreshScene()
             preview.invalidate()
             maybeAutoMaskAfterImport()
+            editorScroll.smoothScrollTo(0, 0)
         }
-        root.addView(section("Depth and clock",
-            "Optional subject layering. The clock is truly rendered between the photograph and cutout."))
+        depth.addView(section("Subject and clock",
+            "Place a cutout in front of the clock. Your background stays unchanged."))
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = rounded(cardColor, 22, borderColor)
@@ -883,13 +978,26 @@ class MainActivity : Activity() {
         addSlider(panel, "Depth response", prefs.get().depthStrength, 0f, 1.5f) {
             prefs.setDepthStrength(it)
         }
-        root.addView(panel)
-        root.addView(section("Explore photography",
-            "Curated, properly attributed artwork. Tap an image to preview its details and download."))
-        root.addView(onlineGallery, LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = dp(4)
-        })
-        onlineGallery.loadInitial()
+        depth.addView(panel)
+        val live = disclosure(root, "Built-in live wallpapers")
+        buildScenes(live)
+        // The old presets were available to the renderer, but never reachable
+        // from this editor. Keep the gallery compact by loading one rail on demand.
+        val curated = (FluidMotionRenderer.FIRST..FluidMotionRenderer.LAST).toSet() +
+            StarWindowRenderer.SCENE_INDEX + MinimalArchitectureRenderer.SCENE_INDEX + PhotoWallpaperStore.SCENE_INDEX
+        lateinit var extra: LinearLayout
+        extra = disclosure(live, "More live wallpapers") {
+            if (extra.childCount == 0) {
+                buildOriginalRail(extra, "All remaining live scenes", HalynRenderer.PRESETS.indices.filter { it !in curated })
+            }
+        }
+        val online = disclosure(root, "Browse online photos") {
+            if (!galleryLoaded) {
+                galleryLoaded = true
+                onlineGallery.loadInitial()
+            }
+        }
+        online.addView(onlineGallery)
     }
 
     private fun maybeAutoMaskAfterImport() {
@@ -1491,11 +1599,17 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_WALLPAPER_IMAGE && resultCode == RESULT_OK && data?.data != null) {
+            if (importingPhoto) return
             val uri = data.data!!
+            importingPhoto = true
+            importButton.isEnabled = false
+            importButton.text = "Importing photo…"
             Thread {
                 val installed = PhotoWallpaperStore(applicationContext).install(uri)
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
+                    importingPhoto = false
+                    importButton.isEnabled = true
                     if (installed) {
                         prefs.raw.edit()
                             .remove("online_source").remove("online_artist")
@@ -1508,9 +1622,11 @@ class MainActivity : Activity() {
                         syncMotionTracking()
                         preview.invalidate()
                         maybeAutoMaskAfterImport()
-                        Toast.makeText(this, "Image saved offline at full quality", Toast.LENGTH_SHORT).show()
+                        editorScroll.smoothScrollTo(0, 0)
+                        Toast.makeText(this, "Photo ready to preview", Toast.LENGTH_SHORT).show()
                     } else {
-                        Toast.makeText(this, "Image import failed (48 MB limit)", Toast.LENGTH_LONG).show()
+                        refreshScene()
+                        Toast.makeText(this, "Couldn’t open that image. Try a different photo under 48 MB.", Toast.LENGTH_LONG).show()
                     }
                 }
             }.start()
@@ -2071,13 +2187,13 @@ class MainActivity : Activity() {
     private fun buildApplyBar(root: FrameLayout) {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(13), dp(22), dp(15))
+            setPadding(dp(18), dp(9), dp(18), dp(9))
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(Color.rgb(22, 23, 27), backgroundColor)
             )
         }
-        val apply = text("Set as wallpaper     ↗", 15f, backgroundColor, Typeface.BOLD).apply {
+        val apply = text("Apply wallpaper", 15f, backgroundColor, Typeface.BOLD).apply {
             gravity = Gravity.CENTER
             minHeight = dp(54)
             background = rounded(ink, 18)
@@ -2100,10 +2216,15 @@ class MainActivity : Activity() {
         if (::fourColorSwatches.isInitialized) refreshFourColors()
         val source = prefs.raw.getString("online_source", null)
         val ownPhoto = PhotoWallpaperStore(this).available()
+        if (::photoSettings.isInitialized) {
+            photoSettings.visibility = if (selected == PhotoWallpaperStore.SCENE_INDEX && ownPhoto) View.VISIBLE else View.GONE
+            photoButton.visibility = if (selected != PhotoWallpaperStore.SCENE_INDEX && ownPhoto) View.VISIBLE else View.GONE
+            if (!importingPhoto) importButton.text = if (ownPhoto) "Change photo" else "Choose photo"
+        }
         activeSceneName.text = when {
             selected == PhotoWallpaperStore.SCENE_INDEX && ownPhoto ->
                 prefs.raw.getString("online_title", "My wallpaper") ?: "My wallpaper"
-            selected == PhotoWallpaperStore.SCENE_INDEX -> "Choose a 4K wallpaper"
+            selected == PhotoWallpaperStore.SCENE_INDEX -> "No photo selected"
             else -> HalynRenderer.PRESETS.getOrElse(selected) { "HALYN Original" }
         }
         if (::activeMechanicDescription.isInitialized) {
@@ -2118,9 +2239,11 @@ class MainActivity : Activity() {
                         MinimalArchitectureRenderer.DESCRIPTION else null)
                     ?: (if (selected == BubbleGardenRenderer.SCENE_INDEX)
                         BubbleGardenRenderer.DESCRIPTION else null)
-                    ?: if (selected == PhotoWallpaperStore.SCENE_INDEX)
-                        "Licensed or imported photography · real subject depth · custom clock"
-                    else "Live originals · 4K photography · Clock & motion"
+                    ?: when {
+                        selected != PhotoWallpaperStore.SCENE_INDEX -> "Built-in live wallpaper"
+                        ownPhoto -> "Photo wallpaper"
+                        else -> "Choose a photo or a built-in live wallpaper below."
+                    }
         }
         if (::onlineCredit.isInitialized) {
             onlineCredit.visibility =
@@ -2342,10 +2465,28 @@ class MainActivity : Activity() {
         }
 
     private fun openWallpaperPicker() {
-        if (!PhotoWallpaperStore(this).available()) {
-            Toast.makeText(this, "Select a real photograph first", Toast.LENGTH_LONG).show()
+        if (importingPhoto) {
+            Toast.makeText(this, "Wait for the photo to finish importing.", Toast.LENGTH_SHORT).show()
             return
         }
+        if (prefs.get().preset == PhotoWallpaperStore.SCENE_INDEX && !PhotoWallpaperStore(this).available()) {
+            selectEditorTab(0)
+            Toast.makeText(this, "Choose a photo or pick a built-in live wallpaper.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (prefs.raw.getBoolean(GlassDock.ENABLED, false)) {
+            AlertDialog.Builder(this)
+                .setTitle("Apply to Home screen only")
+                .setMessage("In Android’s wallpaper picker, choose Home screen. The dock is hidden if you choose Home and Lock together. If Samsung doesn’t offer Home only, set a separate Lock screen wallpaper first.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Open wallpaper picker") { _, _ -> launchWallpaperPicker() }
+                .show()
+        } else {
+            launchWallpaperPicker()
+        }
+    }
+
+    private fun launchWallpaperPicker() {
         val component = ComponentName(this, HalynWallpaperService::class.java)
         try {
             startActivity(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
@@ -2355,13 +2496,14 @@ class MainActivity : Activity() {
             try {
                 startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER))
             } catch (_: Exception) {
-                Toast.makeText(this, "Find HALYN Motion under Wallpapers in Settings.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Find HALYN in Android’s live wallpaper settings.", Toast.LENGTH_LONG).show()
             }
         }
     }
 
     override fun onResume() {
         super.onResume()
+        refreshDockStatus()
         if (::preview.isInitialized) preview.running = true
         syncStarTracking()
         syncMotionTracking()
@@ -2467,6 +2609,7 @@ class MainActivity : Activity() {
     private inner class LivePreview : View(this@MainActivity) {
         private val glassDock = GlassDockRenderer()
         private val glassBounds = RectF()
+        private val visibleBounds = android.graphics.Rect()
         private val renderer = HalynRenderer(this@MainActivity)
         private val clockRenderer = ClockOverlayRenderer(this@MainActivity)
         private val widgetRenderer = WallpaperWidgetRenderer(this@MainActivity)
@@ -2518,7 +2661,7 @@ class MainActivity : Activity() {
                 }
                 renderer.drawForeground(sceneCanvas, state, tilt)
             }
-            if (running) {
+            if (running && getLocalVisibleRect(visibleBounds)) {
                 // A motionless photo without a clock needs no redraw loop;
                 // with a clock, repaint only when the displayed second changes.
                 val photoStill = state.preset == PhotoWallpaperStore.SCENE_INDEX &&

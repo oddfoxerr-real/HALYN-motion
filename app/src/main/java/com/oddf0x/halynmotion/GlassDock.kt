@@ -13,6 +13,8 @@ internal object GlassDock {
     const val WIDTH = "home_glass_dock_width"
     const val GAP = "home_glass_dock_gap"
     const val LENS = "home_glass_dock_lens"
+    const val DIAGNOSTICS = "halyn_dock_diagnostics"
+    const val SCOPE = "wallpaper_scope"
     fun allowed(sdk: Int, flags: Int, locked: Boolean, awake: Boolean): Boolean =
         sdk >= 34 && flags == WallpaperManager.FLAG_SYSTEM && !locked && awake
 }
@@ -90,9 +92,9 @@ half4 main(float2 p) {
                        scene.eval(safeUV(refracted)).g,
                        scene.eval(safeUV(refracted+fringe)).b);
     half luma = dot(glass,half3(0.21,0.72,0.07));
-    glass = mix(glass * half(0.90),half3(0.44,0.48,0.55),half(0.07));
+    glass = mix(glass * half(0.88),half3(0.44,0.48,0.55),half(0.11));
     float rim = 1.0-smoothstep(0.6,max(1.9,r*0.048),abs(sd+0.70));
-    float light = 0.19+0.50*max(0.0,dot(normal,float2(-0.45,-0.89)));
+    float light = 0.26+0.52*max(0.0,dot(normal,float2(-0.45,-0.89)));
     half shine = half((rim*light + bevel*max(0.0,-normal.y)*0.07)*(1.0-float(luma)*0.42));
     glass = mix(glass,half3(0.94,0.97,1.0),shine);
     return half4(mix(outside,glass,half(1.0-smoothstep(-0.75,0.85,sd))),bg.a);

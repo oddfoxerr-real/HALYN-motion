@@ -1,6 +1,7 @@
 package com.oddf0x.halynmotion
 
 import android.app.KeyguardManager
+import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.IntentFilter
@@ -9,6 +10,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.graphics.Canvas
 import android.graphics.Point
+import android.graphics.RectF
 import android.content.Context
 import android.view.WindowManager
 import android.os.Handler
@@ -65,6 +67,14 @@ class HalynWallpaperService : WallpaperService() {
         private var surfaceWidth = 1
         private var surfaceHeight = 1
         private var physicalDisplayWidth = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        private var physicalDisplayHeight = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        private var pixelOffsetX: Int? = null
+        private var pixelOffsetY: Int? = null
+        private var offsetY = .5f
+        private val visibleViewport = RectF()
+        private val dockDiagnostics by lazy {
+            getSharedPreferences(GlassDock.DIAGNOSTICS, Context.MODE_PRIVATE)
+        }
         private var touchX = .5f
         private var touchY = .5f
         private var offsetX = .5f
@@ -181,6 +191,7 @@ class HalynWallpaperService : WallpaperService() {
             setTouchEventsEnabled(acceptsTouch(settings))
             preferences.raw.registerOnSharedPreferenceChangeListener(this)
             awake = power?.isInteractive == true
+            if (Build.VERSION.SDK_INT >= 34) recordDockScope(wallpaperFlags)
             registerReceiver(screenEvents, IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_SCREEN_ON)
@@ -188,23 +199,28 @@ class HalynWallpaperService : WallpaperService() {
             }, Context.RECEIVER_NOT_EXPORTED)
         }
 
-        private fun updatePhysicalDisplayWidth() {
-            // The wallpaper canvas may be twice as wide as one home screen.
-            // Query the real display, not the wallpaper surface or desired width.
-            physicalDisplayWidth = try {
-                val point = Point()
+        private fun updatePhysicalDisplaySize() {
+            val metrics = displayContext.resources.displayMetrics
+            val point = Point(metrics.widthPixels, metrics.heightPixels)
+            runCatching {
+                val manager = displayContext.getSystemService(WindowManager::class.java)
                 @Suppress("DEPRECATION")
-                val display = (getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay
-                display.getRealSize(point)
-                point.x.coerceAtLeast(1)
-            } catch (_: Exception) {
-                resources.displayMetrics.widthPixels.coerceAtLeast(1)
+                manager?.defaultDisplay?.getRealSize(point)
+            }
+            physicalDisplayWidth = point.x.coerceAtLeast(1)
+            physicalDisplayHeight = point.y.coerceAtLeast(1)
+        }
+
+        private fun recordDockScope(flags: Int) {
+            if (isPreview || flags == WallpaperManager.FLAG_LOCK) return
+            if (dockDiagnostics.getInt(GlassDock.SCOPE, -1) != flags) {
+                dockDiagnostics.edit().putInt(GlassDock.SCOPE, flags).apply()
             }
         }
 
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
-            updatePhysicalDisplayWidth()
+            updatePhysicalDisplaySize()
             surfaceReady = true
             renderer.resetHardwareState()
             refresh()
@@ -214,7 +230,7 @@ class HalynWallpaperService : WallpaperService() {
             super.onSurfaceChanged(holder, format, width, height)
             surfaceWidth = width.coerceAtLeast(1)
             surfaceHeight = height.coerceAtLeast(1)
-            updatePhysicalDisplayWidth()
+            updatePhysicalDisplaySize()
             gyroParallax.recenter()
             surfaceReady = true
             refresh()
@@ -224,6 +240,8 @@ class HalynWallpaperService : WallpaperService() {
             super.onVisibilityChanged(visible)
             this.visible = visible
             if (visible) {
+                awake = power?.isInteractive == true
+                if (Build.VERSION.SDK_INT >= 34) recordDockScope(wallpaperFlags)
                 settings = preferences.get()
                 refresh()
             } else {
@@ -235,6 +253,7 @@ class HalynWallpaperService : WallpaperService() {
 
         override fun onWallpaperFlagsChanged(which: Int) {
             super.onWallpaperFlagsChanged(which)
+            recordDockScope(which)
             scheduleFrame(immediate = true)
         }
 
@@ -243,7 +262,10 @@ class HalynWallpaperService : WallpaperService() {
             xPixelOffset: Int, yPixelOffset: Int
         ) {
             super.onOffsetsChanged(xOffset, yOffset, xOffsetStep, yOffsetStep, xPixelOffset, yPixelOffset)
-            offsetX = xOffset.coerceIn(0f, 1f)
+            offsetX = if (xOffset.isFinite()) xOffset.coerceIn(0f, 1f) else .5f
+            offsetY = if (yOffset.isFinite()) yOffset.coerceIn(0f, 1f) else .5f
+            pixelOffsetX = xPixelOffset
+            pixelOffsetY = yPixelOffset
             if (settings.preset == PhotoWallpaperStore.SCENE_INDEX ||
                 preferences.raw.getBoolean(GlassDock.ENABLED, false)) scheduleFrame(immediate = true)
         }
@@ -430,20 +452,22 @@ class HalynWallpaperService : WallpaperService() {
                 } else {
                     gyroParallax.pose(settings)
                 }
-                val photoViewport =
-                    if (settings.preset == PhotoWallpaperStore.SCENE_INDEX)
-                        PhotoFraming.viewport(
-                            canvas.width, canvas.height, physicalDisplayWidth, offsetX
-                        )
-                    else null
                 val enabled = preferences.raw.getBoolean(GlassDock.ENABLED, false)
                 val flags = if (enabled && Build.VERSION.SDK_INT >= 34) wallpaperFlags else 0
                 val locked = !enabled || keyguard?.isKeyguardLocked != false
                 val canDraw = enabled && (GlassDock.allowed(Build.VERSION.SDK_INT, flags, locked, awake) ||
                     (isPreview && awake && !locked))
-                val dockViewport = if (canDraw) photoViewport ?: PhotoFraming.viewport(
-                    canvas.width, canvas.height, physicalDisplayWidth, offsetX
-                ) else null
+                val isPhoto = settings.preset == PhotoWallpaperStore.SCENE_INDEX
+                val viewport = if (isPhoto || canDraw) {
+                    val bounds = WallpaperViewport.resolve(canvas.width, canvas.height,
+                        if (isPreview) canvas.width else physicalDisplayWidth,
+                        if (isPreview) canvas.height else physicalDisplayHeight,
+                        pixelOffsetX, pixelOffsetY, offsetX, offsetY)
+                    visibleViewport.apply { set(bounds.left.toFloat(), bounds.top.toFloat(),
+                        (bounds.left + bounds.width).toFloat(), (bounds.top + bounds.height).toFloat()) }
+                } else null
+                val photoViewport = viewport.takeIf { isPhoto }
+                val dockViewport = viewport.takeIf { canDraw }
                 glassDock.draw(canvas, dockViewport, preferences.raw.getInt(GlassDock.WIDTH, 86),
                     preferences.raw.getInt(GlassDock.GAP, 5), preferences.raw.getInt(GlassDock.LENS, 60)) { sceneCanvas ->
                     renderer.draw(
