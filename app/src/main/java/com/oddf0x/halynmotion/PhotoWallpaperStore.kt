@@ -32,17 +32,18 @@ class PhotoWallpaperStore(private val context: Context) {
 
     fun available(): Boolean = imageFile.isFile && imageFile.length() > 0
 
-    fun install(uri: Uri): Boolean {
+    fun install(uri: Uri): Boolean = try {
         val mime = context.contentResolver.getType(uri).orEmpty()
         // Some SAF providers omit MIME; the actual bytes are verified by ImageDecoder.
         if (mime.isNotBlank() && !mime.startsWith("image/") &&
-            mime != "application/octet-stream") return false
-        return try {
+            mime != "application/octet-stream") {
+            false
+        } else {
             context.contentResolver.openInputStream(uri)?.use {
                 installStream(it, 48L * 1024L * 1024L)
             } ?: false
-        } catch (_: Exception) { false }
-    }
+        }
+    } catch (_: Exception) { false }
 
     /**
      * The caller must run this OFF the UI thread.
@@ -71,7 +72,9 @@ class PhotoWallpaperStore(private val context: Context) {
                 }
                 out.fd.sync()
             }
-            if (raw.length() < 1024L) return false
+            // A real, highly compressed image can be smaller than 1 KiB.
+            // The decoder and its dimension limits validate the bytes below.
+            if (raw.length() == 0L) return false
             val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(raw)) {
                 decoder, info, _ ->
                 val longest = max(info.size.width, info.size.height)
@@ -91,7 +94,7 @@ class PhotoWallpaperStore(private val context: Context) {
             } finally {
                 bitmap.recycle()
             }
-            if (pending.length() < 1024L) return false
+            if (pending.length() == 0L) return false
             synchronized(INSTALL_LOCK) {
                 val target = imageFile
                 // Both files reside in filesDir, permitting an atomic rename on ext4/f2fs.
@@ -135,7 +138,7 @@ class PhotoWallpaperStore(private val context: Context) {
         if (attemptedGeneration == generation) return cached?.takeUnless { it.isRecycled }
         attemptedGeneration = generation
         val file = imageFile
-        if (!file.isFile || file.length() < 1024L) return cached
+        if (!file.isFile || file.length() == 0L) return cached
         val newBitmap = try {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
