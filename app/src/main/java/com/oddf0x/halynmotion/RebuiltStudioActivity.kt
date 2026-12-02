@@ -332,7 +332,7 @@ class RebuiltStudioActivity : Activity() {
     private fun updateOverlays() {
         val selectedImage = layers.firstOrNull { IMAGE + it.id == selection }
         imageTools.selection = selectedImage
-        imageTools.visibility = if (editing && selectedImage != null) View.VISIBLE else View.GONE
+        imageTools.visibility = if (editing && selection != WIDGETS && selection != DOCK) View.VISIBLE else View.GONE
         if (editing && selection == WIDGETS) {
             if (!widgets.active()) widgets.activate(prefs.get())
             widgetTools.replace(widgets.load(), widgetId)
@@ -403,6 +403,7 @@ class RebuiltStudioActivity : Activity() {
             WIDGETS -> {
                 act("+ Widget") { addWidget() }
                 act("Clock style") { clockStyles() }
+                act("Clock font") { clockFonts() }
                 if (widgetId != null) act("Widget options") { widgetOptions() }
             }
             else -> {
@@ -496,6 +497,22 @@ class RebuiltStudioActivity : Activity() {
                 dialog.dismiss()
                 select(WIDGETS)
             }.show()
+    }
+
+    private fun clockFonts() {
+        val imports = ClockFontStore.list(this)
+        val options = ClockFontStore.names + imports.map { it.name } + listOf("Import font file")
+        AlertDialog.Builder(this).setTitle("Clock font").setItems(options.toTypedArray()) { _, i ->
+            when {
+                i < ClockFontStore.names.size -> prefs.setClockFont(i)
+                i < options.lastIndex -> prefs.selectImportedClockFont(imports[i - ClockFontStore.names.size].id)
+                else -> try {
+                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                        .addCategory(Intent.CATEGORY_OPENABLE), FONT)
+                } catch (_: android.content.ActivityNotFoundException) { toast("No file picker available.") }
+            }
+            preview.invalidate()
+        }.show()
     }
 
     private fun widgetOptions() {
@@ -595,6 +612,19 @@ class RebuiltStudioActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == FONT) {
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) Thread {
+                val id = runCatching { ClockFontStore.install(this, uri) }.getOrNull()
+                runOnUiThread {
+                    if (!isDestroyed) {
+                        if (id != null) { prefs.selectImportedClockFont(id); preview.invalidate() }
+                        else toast("Couldn’t open that font. Choose a TTF or OTF file.")
+                    }
+                }
+            }.start()
+            return
+        }
         if (requestCode !in listOf(PHOTO, FOREGROUND)) return
         if (resultCode != RESULT_OK) { if (requestCode == FOREGROUND) replaceId = null; return }
         val uri: Uri = data?.data ?: return
@@ -745,5 +775,6 @@ class RebuiltStudioActivity : Activity() {
         private const val IMAGE = "image:"
         private const val PHOTO = 9101
         private const val FOREGROUND = 9102
+        private const val FONT = 9103
     }
 }

@@ -43,8 +43,8 @@ android {
         }
         minSdk = 33
         targetSdk = 35
-        versionCode = 100
-        versionName = "1.0.0-preview.1"
+        versionCode = 101
+        versionName = "1.0.0-preview.2"
     }
     buildTypes {
         release {
