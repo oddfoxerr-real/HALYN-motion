@@ -437,8 +437,8 @@ class HalynWallpaperService : WallpaperService() {
                         )
                     else null
                 val enabled = preferences.raw.getBoolean(GlassDock.ENABLED, false)
-                val flags = if (Build.VERSION.SDK_INT >= 34) wallpaperFlags else 0
-                val locked = keyguard?.isKeyguardLocked != false
+                val flags = if (enabled && Build.VERSION.SDK_INT >= 34) wallpaperFlags else 0
+                val locked = !enabled || keyguard?.isKeyguardLocked != false
                 val canDraw = enabled && (GlassDock.allowed(Build.VERSION.SDK_INT, flags, locked, awake) ||
                     (isPreview && awake && !locked))
                 val dockViewport = if (canDraw) photoViewport ?: PhotoFraming.viewport(
