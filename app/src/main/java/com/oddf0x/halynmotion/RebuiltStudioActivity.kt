@@ -681,18 +681,22 @@ class RebuiltStudioActivity : Activity() {
     }
 
     private fun slider(root: LinearLayout, title: String, min: Int, max: Int, value: Int, set: (Int) -> Unit) {
-        val caption = label("$title  ·  $value", 13f, white)
+        val current = value.coerceIn(min, max)
+        val caption = label("$title  ·  $current", 13f, white)
         root.addView(caption, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(9) })
         root.addView(SeekBar(this).apply {
-            this.max = max - min
-            progress = (value - min).coerceIn(0, this.max)
+            this.max = max
+            this.min = min
+            progress = current
             contentDescription = title
+            stateDescription = current.toString()
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onStartTrackingTouch(bar: SeekBar?) = Unit
                 override fun onStopTrackingTouch(bar: SeekBar?) = Unit
                 override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
-                    caption.text = "$title  ·  ${min + progress}"
-                    if (fromUser) set(min + progress)
+                    caption.text = "$title  ·  $progress"
+                    bar?.stateDescription = progress.toString()
+                    if (fromUser) set(progress)
                 }
             })
         }, LinearLayout.LayoutParams(-1, dp(42)))
